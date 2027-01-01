@@ -109,6 +109,7 @@ pub fn open_native_tool(tool_id: String) -> Result<(), CommandError> {
     open_native_tool_impl(&tool_id)
 }
 
+#[cfg(windows)]
 pub fn capture_app_screenshot(
     native_window: isize,
     view: Option<String>,
@@ -235,7 +236,7 @@ fn capture_window_rgba(hwnd: isize) -> Result<image::RgbaImage, CommandError> {
     }
 }
 
-#[cfg(not(all(debug_assertions, windows)))]
+#[cfg(all(not(debug_assertions), windows))]
 fn capture_app_screenshot_impl(_: isize, _: Option<String>) -> Result<String, CommandError> {
     Err(CommandError::screenshot_failed(
         "screenshot capture is only available in debug builds",
