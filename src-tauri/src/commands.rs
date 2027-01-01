@@ -1,7 +1,6 @@
 use crate::command_knowledge::models::{
     CommandAutocompleteRequest, CommandAutocompleteSuggestion, CommandIndexResult,
-    FinishCommandExecutionRequest, InstalledApplicationScanResult, StartCommandExecutionRequest,
-    StartCommandExecutionResponse,
+    FinishCommandExecutionRequest, StartCommandExecutionRequest, StartCommandExecutionResponse,
 };
 use crate::disk_cleanup::DiskCleanupManager;
 use crate::models::{
@@ -12,240 +11,123 @@ use crate::models::{
     SshKeyGenerationRequest, SshKeyInfo, StartupApp, StartupCommandUpdateRequest,
 };
 use crate::terminal::models::{
-    TerminalResizeRequest, TerminalSessionInfo, TerminalSessionRequest, TerminalStartRequest,
-    TerminalStartResponse, TerminalStopRequest, TerminalWriteRequest,
+    TerminalResizeRequest, TerminalStartRequest, TerminalStartResponse, TerminalStopRequest,
+    TerminalWriteRequest,
 };
 use crate::AppState;
 use reqwest::header::LINK;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, State};
-
-#[tauri::command]
-pub fn get_process_snapshot(state: State<'_, AppState>) -> Result<ProcessSnapshot, CommandError> {
+pub fn get_process_snapshot(state: &AppState) -> Result<ProcessSnapshot, CommandError> {
     state.process_manager.snapshot()
 }
 
-#[tauri::command]
-pub fn get_startup_apps(state: State<'_, AppState>) -> Result<Vec<StartupApp>, CommandError> {
+pub fn get_startup_apps(state: &AppState) -> Result<Vec<StartupApp>, CommandError> {
     state.startup_manager.apps()
 }
 
-#[tauri::command]
 pub fn update_startup_command(
-    state: State<'_, AppState>,
+    state: &AppState,
     request: StartupCommandUpdateRequest,
 ) -> Result<(), CommandError> {
     state.startup_manager.update_command(request)
 }
 
-#[tauri::command]
-pub fn refresh_window_icon(app_handle: AppHandle) -> Result<(), CommandError> {
-    let Some(window) = app_handle.get_webview_window("main") else {
-        return Err(CommandError::settings_failed("main window is unavailable"));
-    };
-
-    let Some(icon) = app_handle.default_window_icon().cloned() else {
-        return Err(CommandError::settings_failed(
-            "default window icon is unavailable",
-        ));
-    };
-
-    window
-        .set_icon(icon)
-        .map_err(|error| CommandError::settings_failed(error.to_string()))
+pub fn get_disk_cleanup_scan() -> Result<DiskCleanupScan, CommandError> {
+    DiskCleanupManager::scan()
 }
 
-#[tauri::command]
-pub async fn get_disk_cleanup_scan() -> Result<DiskCleanupScan, CommandError> {
-    tauri::async_runtime::spawn_blocking(DiskCleanupManager::scan)
-        .await
-        .map_err(|error| CommandError::disk_cleanup_failed(error.to_string()))?
+pub fn clean_disk(request: DiskCleanupRequest) -> Result<DiskCleanupResult, CommandError> {
+    DiskCleanupManager::clean(request)
 }
 
-#[tauri::command]
-pub async fn clean_disk(request: DiskCleanupRequest) -> Result<DiskCleanupResult, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || DiskCleanupManager::clean(request))
-        .await
-        .map_err(|error| CommandError::disk_cleanup_failed(error.to_string()))?
-}
-
-#[tauri::command]
-pub async fn clean_disk_usage_insight(
+pub fn clean_disk_usage_insight(
     request: DiskUsageInsightCleanupRequest,
 ) -> Result<DiskUsageInsightCleanupResult, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || DiskCleanupManager::clean_usage_insight(request))
-        .await
-        .map_err(|error| CommandError::disk_cleanup_failed(error.to_string()))?
+    DiskCleanupManager::clean_usage_insight(request)
 }
 
-#[tauri::command]
-pub async fn get_port_scan() -> Result<PortScan, CommandError> {
-    tauri::async_runtime::spawn_blocking(scan_ports_impl)
-        .await
-        .map_err(|error| CommandError::port_scan_failed(error.to_string()))?
+pub fn get_port_scan() -> Result<PortScan, CommandError> {
+    scan_ports_impl()
 }
 
-#[tauri::command]
-pub async fn get_network_device_scan() -> Result<NetworkDeviceScan, CommandError> {
-    tauri::async_runtime::spawn_blocking(scan_network_devices_impl)
-        .await
-        .map_err(|error| CommandError::network_scan_failed(error.to_string()))?
+pub fn get_network_device_scan() -> Result<NetworkDeviceScan, CommandError> {
+    scan_network_devices_impl()
 }
 
-#[tauri::command]
-pub async fn list_ssh_keys() -> Result<Vec<SshKeyInfo>, CommandError> {
-    tauri::async_runtime::spawn_blocking(list_ssh_keys_impl)
-        .await
-        .map_err(|error| CommandError::ssh_key_failed(error.to_string()))?
+pub fn list_ssh_keys() -> Result<Vec<SshKeyInfo>, CommandError> {
+    list_ssh_keys_impl()
 }
 
-#[tauri::command]
-pub async fn generate_ssh_key(
-    request: SshKeyGenerationRequest,
-) -> Result<SshKeyInfo, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || generate_ssh_key_impl(request))
-        .await
-        .map_err(|error| CommandError::ssh_key_failed(error.to_string()))?
+pub fn generate_ssh_key(request: SshKeyGenerationRequest) -> Result<SshKeyInfo, CommandError> {
+    generate_ssh_key_impl(request)
 }
 
-#[tauri::command]
-pub async fn get_docker_availability(
+pub fn get_docker_availability(
     docker_host: Option<String>,
 ) -> Result<DockerAvailability, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || docker_availability_impl(docker_host.as_deref()))
-        .await
-        .map_err(|error| CommandError::docker_failed(error.to_string()))?
+    docker_availability_impl(docker_host.as_deref())
 }
 
-#[tauri::command]
-pub async fn get_docker_dashboard(
-    docker_host: Option<String>,
-) -> Result<DockerDashboard, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || docker_dashboard_impl(docker_host.as_deref()))
-        .await
-        .map_err(|error| CommandError::docker_failed(error.to_string()))?
+pub fn get_docker_dashboard(docker_host: Option<String>) -> Result<DockerDashboard, CommandError> {
+    docker_dashboard_impl(docker_host.as_deref())
 }
 
-#[tauri::command]
-pub async fn run_docker_container_action(
+pub fn run_docker_container_action(
     container_id: String,
     action: String,
     docker_host: Option<String>,
 ) -> Result<(), CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        docker_container_action_impl(&container_id, &action, docker_host.as_deref())
-    })
-    .await
-    .map_err(|error| CommandError::docker_failed(error.to_string()))?
+    docker_container_action_impl(&container_id, &action, docker_host.as_deref())
 }
 
-#[tauri::command]
-pub async fn remove_docker_image(
+pub fn remove_docker_image(
     image_id: String,
     docker_host: Option<String>,
 ) -> Result<(), CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        run_docker_text(docker_host.as_deref(), &["rmi", &image_id]).map(|_| ())
-    })
-    .await
-    .map_err(|error| CommandError::docker_failed(error.to_string()))?
+    run_docker_text(docker_host.as_deref(), &["rmi", &image_id]).map(|_| ())
 }
 
-#[tauri::command]
-pub async fn get_docker_container_inspect(
+pub fn get_docker_container_logs(
     container_id: String,
     docker_host: Option<String>,
 ) -> Result<String, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        run_docker_text(docker_host.as_deref(), &["inspect", &container_id])
-    })
-    .await
-    .map_err(|error| CommandError::docker_failed(error.to_string()))?
+    run_docker_text(
+        docker_host.as_deref(),
+        &["logs", "--tail", "200", &container_id],
+    )
 }
 
-#[tauri::command]
-pub async fn get_docker_container_logs(
-    container_id: String,
-    docker_host: Option<String>,
-) -> Result<String, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        run_docker_text(
-            docker_host.as_deref(),
-            &["logs", "--tail", "200", &container_id],
-        )
-    })
-    .await
-    .map_err(|error| CommandError::docker_failed(error.to_string()))?
-}
-
-#[tauri::command]
-pub async fn list_docker_registry_images(
+pub fn list_docker_registry_images(
     request: DockerRegistryRequest,
 ) -> Result<Vec<DockerRegistryImage>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || DockerRegistryClient::new(request)?.images())
-        .await
-        .map_err(|error| CommandError::docker_failed(error.to_string()))?
+    DockerRegistryClient::new(request)?.images()
 }
 
-#[tauri::command]
 pub fn open_native_tool(tool_id: String) -> Result<(), CommandError> {
     open_native_tool_impl(&tool_id)
 }
 
-#[tauri::command]
 pub fn capture_app_screenshot(
-    app_handle: AppHandle,
+    native_window: isize,
     view: Option<String>,
 ) -> Result<String, CommandError> {
-    capture_app_screenshot_impl(app_handle, view)
+    capture_app_screenshot_impl(native_window, view)
 }
 
-#[cfg(all(debug_assertions, not(target_os = "macos")))]
+#[cfg(all(debug_assertions, windows))]
 fn capture_app_screenshot_impl(
-    app_handle: AppHandle,
+    native_window: isize,
     view: Option<String>,
 ) -> Result<String, CommandError> {
-    let pictures = app_handle
-        .path()
-        .picture_dir()
-        .map_err(|error| CommandError::screenshot_failed(error.to_string()))?;
+    let pictures = dirs::picture_dir()
+        .ok_or_else(|| CommandError::screenshot_failed("Pictures directory is unavailable"))?;
     let directory = pictures.join("Matrix Prism");
     std::fs::create_dir_all(&directory)
         .map_err(|error| CommandError::screenshot_failed(error.to_string()))?;
 
-    let window = app_handle
-        .get_webview_window("main")
-        .ok_or_else(|| CommandError::screenshot_failed("main window is unavailable"))?;
-
-    #[cfg(windows)]
-    let rgba = {
-        let hwnd = window
-            .hwnd()
-            .map_err(|error| CommandError::screenshot_failed(error.to_string()))?;
-        capture_window_rgba(hwnd.0 as isize)?
-    };
-
-    #[cfg(not(windows))]
-    let rgba = {
-        let title = window.title().unwrap_or_default();
-        let target = xcap::Window::all()
-            .map_err(|error| CommandError::screenshot_failed(error.to_string()))?
-            .into_iter()
-            .find(|candidate| {
-                candidate
-                    .title()
-                    .map(|candidate_title| !candidate_title.is_empty() && candidate_title == title)
-                    .unwrap_or(false)
-            })
-            .ok_or_else(|| CommandError::screenshot_failed("Prism window was not found"))?;
-        let capture = target
-            .capture_image()
-            .map_err(|error| CommandError::screenshot_failed(error.to_string()))?;
-        image::RgbaImage::from_raw(capture.width(), capture.height(), capture.into_raw())
-            .ok_or_else(|| CommandError::screenshot_failed("captured image buffer was invalid"))?
-    };
+    let rgba = capture_window_rgba(native_window)?;
 
     let rgb = image::DynamicImage::ImageRgba8(rgba).to_rgb8();
 
@@ -297,7 +179,9 @@ fn capture_window_rgba(hwnd: isize) -> Result<image::RgbaImage, CommandError> {
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         if width <= 0 || height <= 0 {
-            return Err(CommandError::screenshot_failed("window has an invalid size"));
+            return Err(CommandError::screenshot_failed(
+                "window has an invalid size",
+            ));
         }
 
         let window_dc = GetWindowDC(hwnd);
@@ -351,96 +235,56 @@ fn capture_window_rgba(hwnd: isize) -> Result<image::RgbaImage, CommandError> {
     }
 }
 
-#[cfg(any(not(debug_assertions), target_os = "macos"))]
-fn capture_app_screenshot_impl(_: AppHandle, _: Option<String>) -> Result<String, CommandError> {
+#[cfg(not(all(debug_assertions, windows)))]
+fn capture_app_screenshot_impl(_: isize, _: Option<String>) -> Result<String, CommandError> {
     Err(CommandError::screenshot_failed(
         "screenshot capture is only available in debug builds",
     ))
 }
 
-#[tauri::command]
 pub fn set_start_with_windows(enabled: bool) -> Result<(), CommandError> {
     set_start_with_windows_impl(enabled)
 }
 
-#[tauri::command]
 pub fn terminate_process(pid: u32) -> Result<(), CommandError> {
     terminate_process_impl(pid)
 }
 
-#[tauri::command]
 pub fn start_terminal_session(
-    state: State<'_, AppState>,
-    app_handle: AppHandle,
+    state: &AppState,
+    output: std::sync::mpsc::Sender<crate::terminal::models::TerminalOutputEvent>,
     request: TerminalStartRequest,
 ) -> Result<TerminalStartResponse, CommandError> {
-    state.terminal_service.start_session(request, app_handle)
+    state.terminal_service.start_session(request, output)
 }
 
-#[tauri::command]
 pub fn write_terminal_input(
-    state: State<'_, AppState>,
+    state: &AppState,
     request: TerminalWriteRequest,
 ) -> Result<(), CommandError> {
     state.terminal_service.write_input(request)
 }
 
-#[tauri::command]
 pub fn resize_terminal_session(
-    state: State<'_, AppState>,
+    state: &AppState,
     request: TerminalResizeRequest,
 ) -> Result<(), CommandError> {
     state.terminal_service.resize_session(request)
 }
 
-#[tauri::command]
 pub fn stop_terminal_session(
-    state: State<'_, AppState>,
+    state: &AppState,
     request: TerminalStopRequest,
 ) -> Result<(), CommandError> {
     state.terminal_service.stop_session(request)
 }
 
-#[tauri::command]
-pub fn get_terminal_session(
-    state: State<'_, AppState>,
-    request: TerminalSessionRequest,
-) -> Result<TerminalSessionInfo, CommandError> {
-    state.terminal_service.get_session(request)
-}
-
-#[tauri::command]
-pub fn get_active_terminal_session(
-    state: State<'_, AppState>,
-) -> Result<Option<TerminalSessionInfo>, CommandError> {
-    state.terminal_service.active_session()
-}
-
-#[tauri::command]
-pub fn set_active_terminal_session(
-    state: State<'_, AppState>,
-    request: TerminalSessionRequest,
-) -> Result<(), CommandError> {
-    state.terminal_service.set_active_session(request)
-}
-
-#[tauri::command]
-pub fn scan_installed_applications(
-    state: State<'_, AppState>,
-) -> Result<InstalledApplicationScanResult, CommandError> {
-    state
-        .command_knowledge_service
-        .scan_installed_applications()
-}
-
-#[tauri::command]
-pub fn index_commands(state: State<'_, AppState>) -> Result<CommandIndexResult, CommandError> {
+pub fn index_commands(state: &AppState) -> Result<CommandIndexResult, CommandError> {
     state.command_knowledge_service.index_commands()
 }
 
-#[tauri::command]
 pub fn autocomplete_commands(
-    state: State<'_, AppState>,
+    state: &AppState,
     request: CommandAutocompleteRequest,
 ) -> Result<Vec<CommandAutocompleteSuggestion>, CommandError> {
     state
@@ -448,9 +292,8 @@ pub fn autocomplete_commands(
         .autocomplete_commands(request)
 }
 
-#[tauri::command]
 pub fn start_command_execution(
-    state: State<'_, AppState>,
+    state: &AppState,
     request: StartCommandExecutionRequest,
 ) -> Result<StartCommandExecutionResponse, CommandError> {
     state
@@ -458,9 +301,8 @@ pub fn start_command_execution(
         .start_command_execution(request)
 }
 
-#[tauri::command]
 pub fn finish_command_execution(
-    state: State<'_, AppState>,
+    state: &AppState,
     request: FinishCommandExecutionRequest,
 ) -> Result<(), CommandError> {
     state

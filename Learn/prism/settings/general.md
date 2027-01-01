@@ -16,17 +16,16 @@ General settings control core behavior.
 - **Start with Windows** — launch Prism automatically when Windows starts.
   Windows only.
 - **Minimize to system tray** — minimize to the system tray instead of the
-  taskbar. With this on, closing to the tray keeps Prism running in the
-  background; click the tray icon to bring the window back.
+  taskbar. With this on, minimizing keeps Prism running in the
+  background; click the tray icon to bring the window back. Closing exits Prism.
 - **Confirm before killing processes** — show a confirmation dialog before ending
   a process. Leaving this on is safer.
-- **Language** and **Date & time format** — display preferences.
 
 ## Terminal
 
 Terminal settings apply to [Command Center](/prism/console/command-center):
 
-- **Default shell** — System default, PowerShell, CMD, zsh, or bash.
+- **Default shell** — PowerShell or CMD on Windows; zsh or bash on macOS.
 - **Font family** and **Font size**.
 - **Cursor style** — Block, Bar, or Underline.
 - **Opacity**.
@@ -48,6 +47,8 @@ command intelligence:
 ## Storage
 
 Storage settings control where command knowledge data is stored.
+Choose `default` to reuse the existing database, or enter an absolute SQLite
+file path. Restart Prism after changing the location.
 
 ## Tools
 
@@ -77,6 +78,9 @@ website.
 
 - **Start with Windows** applies to Windows.
 - Settings are stored locally for the app on your computer.
+- Select **Save** to apply changes. **Cancel** discards unsaved changes.
+- The native GPUI app uses `Prism/settings.json` in your user configuration
+  directory. Preferences from the former WebView are not automatically imported.
 
 ## Next Steps
 

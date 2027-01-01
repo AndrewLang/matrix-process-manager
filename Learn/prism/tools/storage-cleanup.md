@@ -62,8 +62,10 @@ them. Use it to free up disk space quickly.
 
 - **A location shows zero size or is missing** — that path may not exist on your
   system, which is normal.
-- **Cleanup did not free the expected space** — some files may have been in use;
-  try again after closing related applications.
+- **Cleanup did not free the expected space** — files that are in use or need
+  administrator rights are skipped, and their total size is shown after cleaning.
+  Close related applications (for example, a running Visual Studio profiler
+  session) and try again.
 
 ## Next Steps
 

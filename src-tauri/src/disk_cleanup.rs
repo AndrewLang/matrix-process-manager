@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 
 pub struct DiskCleanupManager;
 
+#[derive(Default)]
+struct Removal {
+    released_bytes: u64,
+    skipped_bytes: u64,
+}
+
 struct CleanupTargetDefinition {
     id: String,
     name: String,
@@ -42,7 +48,7 @@ impl DiskCleanupManager {
     pub fn clean(request: DiskCleanupRequest) -> Result<DiskCleanupResult, CommandError> {
         let volumes = Self::volumes();
         let definitions = Self::targets(&volumes);
-        let mut released_bytes = 0;
+        let mut removal = Removal::default();
         let mut cleaned_targets = Vec::new();
 
         for target_id in request.target_ids {
@@ -50,15 +56,13 @@ impl DiskCleanupManager {
                 return Err(CommandError::disk_cleanup_failed("unknown cleanup target"));
             };
 
-            let before = Self::directory_size(&definition.path);
-            Self::remove_directory_contents(&definition.path);
-            let after = Self::directory_size(&definition.path);
-            released_bytes += before.saturating_sub(after);
+            Self::remove_directory_contents(&definition.path, &mut removal);
             cleaned_targets.push(Self::target_from_definition_ref(definition));
         }
 
         Ok(DiskCleanupResult {
-            released_bytes,
+            released_bytes: removal.released_bytes,
+            skipped_bytes: removal.skipped_bytes,
             cleaned_targets,
         })
     }
@@ -73,13 +77,13 @@ impl DiskCleanupManager {
             return Err(CommandError::disk_cleanup_failed("unknown usage insight"));
         };
 
-        let before = Self::directory_size(&definition.path);
-        Self::remove_directory_contents(&definition.path);
-        let cleaned_insight = Self::usage_insight_from_definition(definition);
+        let mut removal = Removal::default();
+        Self::remove_directory_contents(&definition.path, &mut removal);
 
         Ok(DiskUsageInsightCleanupResult {
-            released_bytes: before.saturating_sub(cleaned_insight.bytes),
-            cleaned_insight,
+            released_bytes: removal.released_bytes,
+            skipped_bytes: removal.skipped_bytes,
+            cleaned_insight: Self::usage_insight_from_definition(definition),
         })
     }
 
@@ -842,13 +846,10 @@ impl DiskCleanupManager {
             .sum()
     }
 
-    fn remove_directory_contents(path: &Path) {
-        let Ok(metadata) = std::fs::symlink_metadata(path) else {
-            return;
-        };
-
-        if !metadata.is_dir() {
-            let _ = std::fs::remove_file(path);
+    // Not `remove_dir_all`: it gives up on the whole tree at the first locked file.
+    fn remove_directory_contents(path: &Path, removal: &mut Removal) {
+        // A linked root is left alone so its target is never emptied.
+        if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
             return;
         }
 
@@ -858,16 +859,51 @@ impl DiskCleanupManager {
 
         for entry in entries.flatten() {
             let child_path = entry.path();
-            let Ok(child_metadata) = std::fs::symlink_metadata(&child_path) else {
+            let Ok(metadata) = std::fs::symlink_metadata(&child_path) else {
                 continue;
             };
 
-            if child_metadata.is_dir() {
-                let _ = std::fs::remove_dir_all(&child_path);
+            if metadata.is_dir() {
+                Self::remove_directory_contents(&child_path, removal);
+                // Fails harmlessly while skipped files remain inside.
+                let _ = Self::remove_entry(&child_path, &metadata);
+                continue;
+            }
+
+            let bytes = if metadata.is_file() {
+                metadata.len()
             } else {
-                let _ = std::fs::remove_file(&child_path);
+                0
+            };
+            match Self::remove_entry(&child_path, &metadata) {
+                Ok(()) => removal.released_bytes += bytes,
+                Err(_) => removal.skipped_bytes += bytes,
             }
         }
+    }
+
+    fn remove_entry(path: &Path, metadata: &std::fs::Metadata) -> std::io::Result<()> {
+        let remove = || {
+            if metadata.is_dir() {
+                std::fs::remove_dir(path)
+            } else {
+                // Directory links and junctions need `remove_dir`, which keeps their target.
+                std::fs::remove_file(path)
+                    .or_else(|error| std::fs::remove_dir(path).map_err(|_| error))
+            }
+        };
+
+        remove().or_else(|error| {
+            // Windows refuses to delete read-only entries, common in package caches.
+            let mut permissions = metadata.permissions();
+            if !cfg!(windows) || metadata.is_symlink() || !permissions.readonly() {
+                return Err(error);
+            }
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            std::fs::set_permissions(path, permissions)?;
+            remove()
+        })
     }
 
     #[cfg(windows)]
@@ -954,6 +990,58 @@ impl DiskCleanupManager {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::{DiskCleanupManager, Removal};
+    use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn cleanup_continues_past_locked_files() {
+        let base = std::env::temp_dir().join(format!("prism-cleanup-{}", std::process::id()));
+        let root = base.join("root");
+        let outside = base.join("outside");
+        let session = root.join("dh").join("a-session");
+        let report = root.join("dh").join("b-report");
+        for directory in [&session, &report, &outside] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        fs::write(session.join("live.etl"), [0; 3]).unwrap();
+        fs::write(report.join("old.etl"), [0; 5]).unwrap();
+        fs::write(report.join("readonly.bin"), [0; 7]).unwrap();
+        fs::write(outside.join("keep.txt"), [0; 11]).unwrap();
+        let mut permissions = fs::metadata(report.join("readonly.bin"))
+            .unwrap()
+            .permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(report.join("readonly.bin"), permissions).unwrap();
+        let junction = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("link"))
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(junction.status.success());
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(session.join("live.etl"))
+            .unwrap();
+
+        let mut removal = Removal::default();
+        DiskCleanupManager::remove_directory_contents(&root, &mut removal);
+        drop(lock);
+
+        assert_eq!(removal.released_bytes, 12);
+        assert_eq!(removal.skipped_bytes, 3);
+        assert!(session.join("live.etl").exists());
+        assert!(!report.exists());
+        assert!(!root.join("link").exists());
+        assert!(outside.join("keep.txt").exists());
+        fs::remove_dir_all(&base).unwrap();
     }
 }
 

@@ -1,14 +1,14 @@
 use crate::models::CommandError;
 use crate::terminal::manager::TerminalManager;
+use crate::terminal::models::TerminalOutputEvent;
 use crate::terminal::models::{
-    TerminalResizeRequest, TerminalSessionInfo, TerminalSessionRequest, TerminalStartRequest,
-    TerminalStartResponse, TerminalStopRequest, TerminalWriteRequest,
+    TerminalResizeRequest, TerminalStartRequest, TerminalStartResponse, TerminalStopRequest, TerminalWriteRequest,
 };
 use crate::terminal::repository::TerminalRepository;
 use crate::terminal::session::TerminalSession;
+use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::AppHandle;
 
 pub struct TerminalService {
     manager: Mutex<TerminalManager>,
@@ -26,7 +26,7 @@ impl TerminalService {
     pub fn start_session(
         &self,
         request: TerminalStartRequest,
-        app_handle: AppHandle,
+        output: Sender<TerminalOutputEvent>,
     ) -> Result<TerminalStartResponse, CommandError> {
         let session_id = self.next_session_id();
         let working_directory = self.working_directory(request.working_directory)?;
@@ -37,7 +37,7 @@ impl TerminalService {
             working_directory.clone(),
             request.cols.unwrap_or(100).max(20),
             request.rows.unwrap_or(30).max(6),
-            app_handle,
+            output,
         )?;
 
         self.repository.record_started(
@@ -86,31 +86,6 @@ impl TerminalService {
             self.repository.record_stopped(&request.session_id)?;
         }
         Ok(())
-    }
-
-    pub fn get_session(
-        &self,
-        request: TerminalSessionRequest,
-    ) -> Result<TerminalSessionInfo, CommandError> {
-        self.manager
-            .lock()
-            .map_err(|_| CommandError::terminal_failed("terminal sessions are unavailable"))?
-            .session_info(&request.session_id)
-    }
-
-    pub fn active_session(&self) -> Result<Option<TerminalSessionInfo>, CommandError> {
-        Ok(self
-            .manager
-            .lock()
-            .map_err(|_| CommandError::terminal_failed("terminal sessions are unavailable"))?
-            .active_session_info())
-    }
-
-    pub fn set_active_session(&self, request: TerminalSessionRequest) -> Result<(), CommandError> {
-        self.manager
-            .lock()
-            .map_err(|_| CommandError::terminal_failed("terminal sessions are unavailable"))?
-            .set_active_session(&request.session_id)
     }
 
     fn working_directory(&self, requested: Option<String>) -> Result<String, CommandError> {

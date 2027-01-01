@@ -17,15 +17,6 @@ pub struct TerminalStartResponse {
     pub working_directory: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TerminalSessionInfo {
-    pub session_id: String,
-    pub shell: TerminalShell,
-    pub working_directory: String,
-    pub active: bool,
-}
-
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalWriteRequest {
@@ -44,12 +35,6 @@ pub struct TerminalResizeRequest {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalStopRequest {
-    pub session_id: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TerminalSessionRequest {
     pub session_id: String,
 }
 
