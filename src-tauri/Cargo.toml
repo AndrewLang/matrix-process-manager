@@ -14,7 +14,6 @@ gpui-component = "=0.5.0"
 gpui-component-assets = "=0.5.0"
 anyhow = "1"
 dirs = "6"
-open = "5"
 strip-ansi-escapes = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 vt100 = "0.16"
@@ -35,8 +34,10 @@ image = { version = "0.25", default-features = false, features = [
     "png",
     "jpeg",
 ] }
-plist = "1"
 shell-words = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

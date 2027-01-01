@@ -4808,7 +4808,6 @@ dependencies = [
  "gpui-component",
  "gpui-component-assets",
  "image",
- "open",
  "plist",
  "portable-pty",
  "raw-window-handle",
