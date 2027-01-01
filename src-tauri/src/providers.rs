@@ -2481,9 +2481,13 @@ impl GpuUsageCollector {
 
 #[cfg(target_os = "macos")]
 fn macos_gpu_adapters() -> Vec<GpuAdapterUsage> {
-    let Some(profile) = macos_system_profiler(&["SPDisplaysDataType"]) else {
-        return Vec::new();
-    };
+    macos_system_profiler(&["SPDisplaysDataType"])
+        .map(|profile| macos_gpu_adapters_from_profile(&profile))
+        .unwrap_or_default()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_gpu_adapters_from_profile(profile: &serde_json::Value) -> Vec<GpuAdapterUsage> {
     profile
         .get("SPDisplaysDataType")
         .and_then(serde_json::Value::as_array)
@@ -2678,12 +2682,35 @@ pub(crate) fn file_icon_data_url(_path: &str) -> Option<String> {
     None
 }
 
+#[cfg(test)]
+mod mac_gpu_tests {
+    use super::macos_gpu_adapters_from_profile;
+
+    #[test]
+    fn parses_mac_gpu_inventory() {
+        let profile = serde_json::json!({
+            "SPDisplaysDataType": [
+                { "sppci_model": "Apple M2", "sppci_cores": "10" },
+                { "_name": "External GPU" },
+                { "spdisplays_vendor": "no model" }
+            ]
+        });
+
+        let names = macos_gpu_adapters_from_profile(&profile)
+            .into_iter()
+            .map(|adapter| adapter.name)
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, ["Apple M2 (10 cores)", "External GPU"]);
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod macos_tests {
     use super::{
         cpu_virtualization_status, macos_capacity_bytes, macos_cpu_cache_info_from_sysctl,
         macos_info_from_outputs, platform_cpu_cache_info, windows_info, DiskUsageCollector,
-        GpuUsageCollector, MemoryInfoCollector, NetworkUsageCollector,
+        MemoryInfoCollector, NetworkUsageCollector,
     };
 
     #[test]
@@ -2712,7 +2739,11 @@ hw.perflevel1.l2cachesize: 6291456
 
         assert!(info.l1_bytes.is_some_and(|bytes| bytes > 0));
         assert!(info.l2_bytes.is_some_and(|bytes| bytes > 0));
-        assert_eq!(cpu_virtualization_status().as_deref(), Some("Supported"));
+        // Virtual machines, including CI runners, report no hypervisor support.
+        assert!(matches!(
+            cpu_virtualization_status().as_deref(),
+            Some("Supported" | "Unavailable")
+        ));
     }
 
     #[test]
@@ -2723,17 +2754,6 @@ hw.perflevel1.l2cachesize: 6291456
             Some((1.5 * 1024_u64.pow(4) as f64) as u64)
         );
         assert_eq!(macos_capacity_bytes("unknown"), None);
-    }
-
-    #[test]
-    fn reads_current_mac_gpu_inventory() {
-        let snapshot = GpuUsageCollector::new().sample();
-
-        assert!(!snapshot.adapters.is_empty());
-        assert!(snapshot
-            .adapters
-            .iter()
-            .all(|adapter| !adapter.name.is_empty()));
     }
 
     #[test]

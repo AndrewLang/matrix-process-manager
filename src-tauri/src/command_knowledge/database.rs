@@ -7,7 +7,14 @@ pub struct CommandKnowledgeDatabase;
 
 impl CommandKnowledgeDatabase {
     pub fn open() -> Result<Connection, CommandError> {
-        let path = Self::database_path()?;
+        Self::open_at(None)
+    }
+
+    pub fn open_at(path: Option<&std::path::Path>) -> Result<Connection, CommandError> {
+        let path = match path {
+            Some(path) => path.to_path_buf(),
+            None => Self::database_path()?,
+        };
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|error| CommandError::terminal_failed(error.to_string()))?;

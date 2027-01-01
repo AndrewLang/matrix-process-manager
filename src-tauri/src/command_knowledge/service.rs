@@ -29,7 +29,11 @@ pub struct CommandKnowledgeService {
 
 impl CommandKnowledgeService {
     pub fn new() -> Result<Self, CommandError> {
-        let connection = CommandKnowledgeDatabase::open()?;
+        Self::with_database_path(None)
+    }
+
+    pub fn with_database_path(path: Option<&std::path::Path>) -> Result<Self, CommandError> {
+        let connection = CommandKnowledgeDatabase::open_at(path)?;
         CommandKnowledgeMigration::migrate(&connection)?;
         let connection: SharedConnection = Arc::new(Mutex::new(connection));
 

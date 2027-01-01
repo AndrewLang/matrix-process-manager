@@ -1,0 +1,4 @@
+# Silences the notice for proc-macro-error2, pulled in by gpui 0.2.2 with no newer release.
+# Remove after upgrading gpui; `cargo report future-incompatibilities` still shows details.
+[future-incompat-report]
+frequency = "never"

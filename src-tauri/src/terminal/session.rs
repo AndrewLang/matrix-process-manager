@@ -5,9 +5,9 @@ use crate::terminal::parser::TerminalParser;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use tauri::{AppHandle, Emitter};
 
 pub struct TerminalSession {
     session_id: String,
@@ -25,7 +25,7 @@ impl TerminalSession {
         working_directory: String,
         cols: u16,
         rows: u16,
-        app_handle: AppHandle,
+        output: Sender<TerminalOutputEvent>,
     ) -> Result<Self, CommandError> {
         if !shell.allowed_on_current_platform() {
             return Err(CommandError::terminal_failed(
@@ -61,7 +61,7 @@ impl TerminalSession {
                 CommandError::terminal_failed(error.to_string())
             })?));
 
-        Self::spawn_reader(session_id.clone(), reader, app_handle);
+        Self::spawn_reader(session_id.clone(), reader, output);
 
         Ok(Self {
             session_id,
@@ -110,53 +110,75 @@ impl TerminalSession {
     }
 
     pub fn stop(&mut self) -> Result<(), CommandError> {
-        self.child
-            .kill()
-            .map_err(|error| CommandError::terminal_failed(error.to_string()))
+        if self
+            .child
+            .try_wait()
+            .map_err(|error| CommandError::terminal_failed(error.to_string()))?
+            .is_none()
+        {
+            self.child
+                .kill()
+                .map_err(|error| CommandError::terminal_failed(error.to_string()))?;
+        }
+        Ok(())
     }
 
-    fn spawn_reader(session_id: String, mut reader: Box<dyn Read + Send>, app_handle: AppHandle) {
+    fn spawn_reader(
+        session_id: String,
+        mut reader: Box<dyn Read + Send>,
+        output: Sender<TerminalOutputEvent>,
+    ) {
         thread::spawn(move || {
             let mut buffer = [0_u8; 8192];
             loop {
                 match reader.read(&mut buffer) {
                     Ok(0) => {
-                        let _ = app_handle.emit(
-                            "terminal://output",
-                            TerminalOutputEvent {
-                                session_id: session_id.clone(),
-                                stream: TerminalOutputStream::Exit,
-                                data: String::new(),
-                            },
-                        );
+                        let _ = output.send(TerminalOutputEvent {
+                            session_id: session_id.clone(),
+                            stream: TerminalOutputStream::Exit,
+                            data: String::new(),
+                        });
                         break;
                     }
                     Ok(count) => {
                         let data = TerminalIndexer::normalize_output(TerminalParser::decode(
                             &buffer[..count],
                         ));
-                        let _ = app_handle.emit(
-                            "terminal://output",
-                            TerminalOutputEvent {
+                        if output
+                            .send(TerminalOutputEvent {
                                 session_id: session_id.clone(),
                                 stream: TerminalOutputStream::Stdout,
                                 data,
-                            },
-                        );
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
                     Err(error) => {
-                        let _ = app_handle.emit(
-                            "terminal://output",
-                            TerminalOutputEvent {
-                                session_id: session_id.clone(),
-                                stream: TerminalOutputStream::Stderr,
-                                data: error.to_string(),
-                            },
-                        );
+                        let _ = output.send(TerminalOutputEvent {
+                            session_id: session_id.clone(),
+                            stream: TerminalOutputStream::Stderr,
+                            data: error.to_string(),
+                        });
                         break;
                     }
                 }
             }
         });
+    }
+}
+
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        match self.child.try_wait() {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                if let Err(error) = self.child.kill() {
+                    eprintln!("Could not stop terminal {}: {error}", self.session_id);
+                }
+            }
+            Err(error) => eprintln!("Could not query terminal {}: {error}", self.session_id),
+        }
     }
 }

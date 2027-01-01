@@ -2,40 +2,17 @@
   "name": "prism",
   "version": "1.0.0",
   "scripts": {
-    "ng": "ng",
-    "start": "ng serve",
-    "build": "ng build",
-    "watch": "ng build --watch --configuration development",
-    "tauri": "tauri",
-    "dev": "tauri dev",
-    "build:windows": "tauri build --target x86_64-pc-windows-msvc",
-    "build:macos": "tauri build --target universal-apple-darwin --config src-tauri/tauri.macos.conf.json",
+    "start": "cargo run --manifest-path src-tauri/Cargo.toml",
+    "dev": "cargo run --manifest-path src-tauri/Cargo.toml",
+    "build": "cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "check": "cargo check --manifest-path src-tauri/Cargo.toml",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml --lib",
+    "build:windows": "cargo build --release --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc",
+    "build:macos": "node scripts/build-macos.js",
     "build:msix": "node scripts/build-msix.js"
   },
   "private": true,
-  "dependencies": {
-    "@angular/common": "22.0.2",
-    "@angular/compiler": "22.0.2",
-    "@angular/core": "22.0.2",
-    "@angular/forms": "22.0.2",
-    "@angular/platform-browser": "22.0.2",
-    "@angular/router": "22.0.2",
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-opener": "^2",
-    "bootstrap-icons": "^1.13.1",
-    "rxjs": "~7.8.2",
-    "tslib": "^2.8.1",
-    "zone.js": "~0.16.2"
-  },
   "devDependencies": {
-    "@angular/build": "22.0.2",
-    "@angular/cli": "22.0.2",
-    "@angular/compiler-cli": "22.0.2",
-    "@microsoft/winappcli": "^0.4.0",
-    "@tailwindcss/postcss": "^4.3.1",
-    "@tauri-apps/cli": "^2",
-    "postcss": "^8.5.15",
-    "tailwindcss": "^4.3.1",
-    "typescript": "~6.0.3"
+    "@microsoft/winappcli": "^0.4.0"
   }
 }

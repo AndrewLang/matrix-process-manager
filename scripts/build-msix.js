@@ -5,7 +5,7 @@ const { spawnSync } = require("child_process");
 const rootDir = path.resolve(__dirname, "..");
 const tauriDir = path.join(rootDir, "src-tauri");
 const cargoTomlPath = path.join(tauriDir, "Cargo.toml");
-const tauriConfigPath = path.join(tauriDir, "tauri.conf.json");
+const packageJsonPath = path.join(rootDir, "package.json");
 
 if (process.platform === "win32" && !process.env.CMAKE_GENERATOR) {
     process.env.CMAKE_GENERATOR = "Visual Studio 17 2022";
@@ -69,7 +69,7 @@ function shouldCopyReleaseFile(entry) {
     return ext === ".exe" || ext === ".dll";
 }
 
-const tauriConfig = JSON.parse(fs.readFileSync(tauriConfigPath, "utf8"));
+const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
 const executableName = readCargoPackageName();
 const packageIdentityName =
     process.env.WINDOWS_MSIX_PACKAGE_NAME || "9154AndyLang.MatrixPrismPro";
@@ -80,7 +80,7 @@ const publisherName =
     process.env.WINDOWS_MSIX_PUBLISHER_NAME || "CN=6FB2A914-EE54-42DB-81F4-B1939C1041FF";
 const publisherDisplayName = process.env.WINDOWS_MSIX_PUBLISHER_DISPLAY_NAME || "Andy Lang";
 const version = toMsixVersion(
-    process.env.WINDOWS_MSIX_VERSION || tauriConfig.version || "1.0.0",
+    process.env.WINDOWS_MSIX_VERSION || packageJson.version,
 );
 const exeName = `${executableName}.exe`;
 const releaseDir = path.join(tauriDir, "target", "release");
@@ -90,7 +90,7 @@ const stageDir = path.join(msixRoot, "package");
 const manifestPath = path.join(stageDir, "Package.appxmanifest");
 const outputFileName = `${productName.replace(/[^\w.-]+/g, "-")}_${version}.msix`;
 const outputPath = path.join(msixRoot, outputFileName);
-const releaseTag = process.env.WINDOWS_MSIX_RELEASE_TAG || `v${tauriConfig.version}`;
+const releaseTag = process.env.WINDOWS_MSIX_RELEASE_TAG || `v${packageJson.version}`;
 const packageUrl =
     process.env.WINDOWS_MSIX_PACKAGE_URL ||
     `https://github.com/AndrewLang/matrix-process-manager/releases/download/${releaseTag}/${outputFileName}`;
@@ -104,7 +104,7 @@ const winappCliPath = path.join(
     "cli.js",
 );
 
-run("cargo", ["tauri", "build", "--no-bundle"], { cwd: tauriDir });
+run("cargo", ["build", "--release", "--locked"], { cwd: tauriDir });
 
 if (!fs.existsSync(releaseExe)) {
     throw new Error(`Expected release executable was not found: ${releaseExe}`);

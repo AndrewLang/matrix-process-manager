@@ -159,6 +159,7 @@ pub struct DiskUsageInsightCleanupRequest {
 #[serde(rename_all = "camelCase")]
 pub struct DiskCleanupResult {
     pub released_bytes: u64,
+    pub skipped_bytes: u64,
     pub cleaned_targets: Vec<DiskCleanupTarget>,
 }
 
@@ -166,6 +167,7 @@ pub struct DiskCleanupResult {
 #[serde(rename_all = "camelCase")]
 pub struct DiskUsageInsightCleanupResult {
     pub released_bytes: u64,
+    pub skipped_bytes: u64,
     pub cleaned_insight: DiskUsageInsight,
 }
 
