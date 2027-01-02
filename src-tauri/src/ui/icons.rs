@@ -1,6 +1,3 @@
-use gpui::{AssetSource, Result, SharedString};
-use std::borrow::Cow;
-
 // Bootstrap Icons (MIT) used by the original Prism interface; see assets/bi/LICENSE.
 const ICONS: &[(&str, &[u8])] = &[
     ("img/app-icon.png", include_bytes!("../../assets/img/app-icon.png")),
@@ -96,27 +93,10 @@ const ICONS: &[(&str, &[u8])] = &[
     ("bi/x-octagon.svg", include_bytes!("../../assets/bi/x-octagon.svg")),
 ];
 
-pub struct Assets;
-
-impl AssetSource for Assets {
-    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some((_, bytes)) = ICONS.iter().find(|(name, _)| *name == path) {
-            return Ok(Some(Cow::Borrowed(*bytes)));
-        }
-        gpui_component_assets::Assets.load(path)
-    }
-
-    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let mut items: Vec<SharedString> = ICONS
-            .iter()
-            .filter(|(name, _)| name.starts_with(path))
-            .map(|(name, _)| (*name).into())
-            .collect();
-        items.extend(gpui_component_assets::Assets.list(path)?);
-        Ok(items)
-    }
-}
-
-pub fn icon(name: &str) -> gpui::Svg {
-    gpui::svg().path(SharedString::from(format!("bi/{name}.svg")))
+/// Returns an embedded asset such as `img/logo.png` or `bi/gear.svg`.
+pub fn asset(path: &str) -> Option<&'static [u8]> {
+    ICONS
+        .iter()
+        .find(|(name, _)| *name == path)
+        .map(|(_, bytes)| *bytes)
 }

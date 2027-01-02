@@ -8,7 +8,7 @@ use crate::models::{
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
-use sysinfo::{ProcessesToUpdate, System};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 pub trait ProcessProvider: Send + Sync + 'static {
     fn snapshot(&self) -> Result<ProcessSnapshot, CommandError>;
@@ -30,7 +30,17 @@ pub struct SysinfoProcessProvider {
 impl SysinfoProcessProvider {
     pub fn new() -> Self {
         Self {
-            system: Mutex::new(System::new_all()),
+            // Command lines, environments and directories are never shown, and
+            // take several megabytes across all processes.
+            system: Mutex::new(System::new_with_specifics(
+                RefreshKind::everything().with_processes(
+                    ProcessRefreshKind::everything()
+                        .without_cmd()
+                        .without_environ()
+                        .without_cwd()
+                        .without_root(),
+                ),
+            )),
             cpu_usage: Mutex::new(CpuUsageCollector::new()),
             gpu_usage: Mutex::new(GpuUsageCollector::new()),
             disk_usage: Mutex::new(DiskUsageCollector::new()),

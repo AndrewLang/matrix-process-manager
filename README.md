@@ -1,6 +1,6 @@
 # Prism
 
-Prism is a native Rust desktop utility using GPUI for monitoring and managing local workstation resources, processes, startup apps, storage, terminal sessions, and system tools. No WebView or JavaScript runtime is used by the desktop application.
+Prism is a native Rust desktop utility built on [Matrix-GAF](https://github.com/AndrewLang/matrix-gaf) for monitoring and managing local workstation resources, processes, startup apps, storage, terminal sessions, and system tools. No WebView or JavaScript runtime is used by the desktop application.
 
 ## Recommended IDE Setup
 
@@ -8,7 +8,7 @@ Prism is a native Rust desktop utility using GPUI for monitoring and managing lo
 
 ## Development
 
-Install stable Rust and the native build tools: Visual Studio C++ Build Tools on Windows, or Xcode command-line tools on macOS. GPUI requires a GPU-supported desktop session.
+Install stable Rust and the native build tools: Visual Studio C++ Build Tools on Windows, or Xcode command-line tools on macOS. The app needs a GPU-supported desktop session. Cargo fetches Matrix-GAF from GitHub at the revision pinned in `src-tauri/Cargo.toml`.
 The native macOS bundle targets macOS 11 or later.
 
 The native crate remains in `src-tauri` to preserve the existing backend layout; it no longer depends on Tauri.
@@ -22,9 +22,17 @@ cargo build --release --manifest-path src-tauri/Cargo.toml
 
 `pnpm dev`, `pnpm check`, `pnpm test`, and `pnpm build` provide the same commands. Node/pnpm is only required for packaging helpers.
 
-GPUI settings are stored in the user's configuration directory under `Prism/settings.json`. The existing command-knowledge SQLite database is reused. WebView local-storage preferences are not automatically imported.
+Settings are stored in the user's configuration directory under `Prism/settings.json`. The existing command-knowledge SQLite database is reused. Window placement is remembered in `Prism/window.json` under local app data.
 
-The native UI retains the dark navy panels, resource accent colors, sidebar, charts, searchable/resizable grids, management actions, command palette (`Ctrl+K` / `Cmd+K`), and console. `F6` captures the window in Windows debug builds. Settings changes require Save; destructive management actions retain confirmation dialogs.
+## Architecture
+
+The UI under `src-tauri/src/ui` follows MVVM on Matrix-GAF:
+
+- `view_models/`: `#[view_model]` types holding each screen's state in signals and calling the backend off the UI thread. GAF's dependency injection connects them.
+- `views/`: functions that turn ViewModel state into elements. `views/shell.rs` is the GAF `View` of the window.
+- `kit/`: the flexbox element toolkit, drawn by a custom GAF control, that keeps Prism's look.
+
+The native UI retains the dark navy panels, resource accent colors, sidebar, charts, searchable/resizable grids, management actions, command palette (`Ctrl+K` / `Cmd+K`), and console. `Ctrl+Shift+S` captures the window in Windows debug builds. Settings changes require Save; destructive management actions retain confirmation dialogs. On Windows the system draws the caption buttons; macOS shows its native title bar above Prism's header.
 
 ## Windows Packaging
 

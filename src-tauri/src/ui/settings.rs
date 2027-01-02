@@ -10,6 +10,8 @@ pub struct Settings {
     pub confirm_before_killing_processes: bool,
     pub minimize_to_tray: bool,
     pub start_with_windows: bool,
+    /// `prism`, or `system` to match the operating system.
+    pub theme: String,
     pub terminal_shell: String,
     pub language: String,
     pub date_time_format: String,
@@ -40,6 +42,7 @@ impl Default for Settings {
             confirm_before_killing_processes: true,
             minimize_to_tray: false,
             start_with_windows: false,
+            theme: "prism".into(),
             terminal_shell: if cfg!(windows) { "powerShell" } else { "zsh" }.into(),
             language: "System Default".into(),
             date_time_format: "System Default".into(),
@@ -98,8 +101,8 @@ impl Settings {
 
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            (120. ..=280.).contains(&self.sidebar_width),
-            "Sidebar width must be 120-280"
+            (120. ..=320.).contains(&self.sidebar_width),
+            "Sidebar width must be 120-320"
         );
         anyhow::ensure!(
             [0, 500, 1000, 2000, 5000].contains(&self.update_interval_ms),
@@ -120,6 +123,10 @@ impl Settings {
         anyhow::ensure!(
             (50..=100).contains(&self.terminal_opacity),
             "Terminal opacity must be 50-100"
+        );
+        anyhow::ensure!(
+            ["prism", "system"].contains(&self.theme.as_str()),
+            "Invalid theme"
         );
         anyhow::ensure!(
             ["matrix", "midnight", "slate"].contains(&self.terminal_theme.as_str()),
