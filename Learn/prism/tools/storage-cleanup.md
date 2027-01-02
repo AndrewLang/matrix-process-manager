@@ -22,7 +22,8 @@ them. Use it to free up disk space quickly.
 
 ## Understanding the Results
 
-- **Volumes** — your drives with total and free space.
+- **Volumes** — your drives with total and free space. Removable drives appear
+  when they have media; drives that are not ready are hidden.
 - **Cleanup targets** — standard reclaimable locations (for example, temporary
   files, Recycle Bin, and system caches), each with its current size.
 - **Usage insights** — developer and package caches (such as npm, pnpm, pip,

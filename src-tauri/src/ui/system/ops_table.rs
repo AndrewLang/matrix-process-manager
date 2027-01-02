@@ -1,18 +1,21 @@
 //! A table whose cells hold what `TableView` cannot: check boxes, group
 //! chevrons, application icons, links, tinted badges and buttons.
 
-use super::widgets::{draw, fit, glyph};
+use super::widgets::{draw, fit, glyph, TABLE_TEXT};
+use crate::ui::view_models::TableState;
 use gaf::{
     Color, Control, CornerRadii, EventPhase, FluentPalette, GafError, InputEvent, Point,
     RasterImage, Rect, RenderContext, ResizeAxis, ScrollAction, ScrollBar, ScrollDelta,
     SemanticItem, SemanticRole, Size, StableId, TextMeasure, TextStyle, ThemeService,
 };
-use std::{cell::Cell as Value, mem};
+use std::{cell::Cell as Value, mem, rc::Rc};
 
 const HEADER: f32 = 36.;
 const PAD: f32 = 8.;
 const LINE: f32 = 18.;
 const ACTION: f32 = 28.;
+/// The narrowest a column can be dragged to.
+const MIN_WIDTH: f32 = 40.;
 
 #[derive(Clone, Copy)]
 pub enum Width {
@@ -28,6 +31,39 @@ pub enum Width {
 pub struct Column {
     pub label: &'static str,
     pub width: Width,
+    /// Aligns the header and text cells to the right.
+    pub right: bool,
+    pub sortable: bool,
+}
+
+impl Column {
+    pub fn fixed(label: &'static str, width: f32) -> Self {
+        Self::new(label, Width::Fixed(width))
+    }
+
+    /// A share of the remaining width, at least `min`.
+    pub fn shared(label: &'static str, weight: f32, min: f32) -> Self {
+        Self::new(label, Width::Weight { weight, min })
+    }
+
+    fn new(label: &'static str, width: Width) -> Self {
+        Self {
+            label,
+            width,
+            right: false,
+            sortable: !label.is_empty(),
+        }
+    }
+
+    pub fn right(mut self) -> Self {
+        self.right = true;
+        self
+    }
+
+    pub fn unsortable(mut self) -> Self {
+        self.sortable = false;
+        self
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -142,7 +178,7 @@ pub struct Row {
 }
 
 impl Row {
-    fn height(&self) -> f32 {
+    fn height(&self, minimum: f32) -> f32 {
         let lines = self
             .cells
             .iter()
@@ -152,11 +188,9 @@ impl Row {
             })
             .max()
             .unwrap_or(1);
-        (lines as f32 * LINE + 2. * PAD).max(42.)
+        (lines as f32 * LINE + 2. * PAD).max(minimum)
     }
 }
-
-type Resize = Box<dyn Fn(usize, f32)>;
 
 pub struct OpsTable {
     name: &'static str,
@@ -164,14 +198,15 @@ pub struct OpsTable {
     columns: Box<dyn Fn() -> Vec<Column>>,
     rows: Box<dyn Fn() -> Vec<Row>>,
     empty: Box<dyn Fn() -> &'static str>,
-    resize: Option<Resize>,
+    state: Option<Rc<TableState>>,
+    row_height: f32,
     bounds: Rect,
     scroll: Value<f32>,
     hovered: Option<Point>,
     grab: Option<f32>,
-    /// The column being resized, its weight, the weight of one unit of width
-    /// and where the drag started.
-    resizing: Option<(usize, f32, f32, f32)>,
+    /// The column being resized, every width when the drag started and where
+    /// it started.
+    resizing: Option<(usize, Vec<f32>, f32)>,
     focused: bool,
 }
 
@@ -189,7 +224,8 @@ impl OpsTable {
             columns: Box::new(columns),
             rows: Box::new(rows),
             empty: Box::new(empty),
-            resize: None,
+            state: None,
+            row_height: 42.,
             bounds: Rect::default(),
             scroll: Value::new(0.),
             hovered: None,
@@ -199,28 +235,53 @@ impl OpsTable {
         }
     }
 
-    /// Lets the weighted columns be resized; `resize` receives the column and
-    /// its new weight.
-    pub fn with_resize(mut self, resize: impl Fn(usize, f32) + 'static) -> Self {
-        self.resize = Some(Box::new(resize));
+    /// Lets the columns be resized and sorted: header clicks set the sort,
+    /// which `rows` applies.
+    pub fn with_state(mut self, state: Rc<TableState>) -> Self {
+        self.state = Some(state);
+        self
+    }
+
+    /// The height of single-line rows.
+    pub fn with_row_height(mut self, height: f32) -> Self {
+        self.row_height = height;
         self
     }
 
     /// Each column's left edge and width.
     fn place(&self, columns: &[Column]) -> Vec<(f32, f32)> {
         let width = (self.bounds.size().width() - ScrollBar::SIZE).max(0.);
+        let dragged = self
+            .state
+            .as_ref()
+            .map(|state| state.widths.get())
+            .filter(|widths| widths.len() == columns.len());
+        let spans: Vec<Width> = columns
+            .iter()
+            .enumerate()
+            .map(
+                |(index, column)| match (column.width, dragged.as_ref().map(|w| w[index])) {
+                    (Width::Fixed(_), Some(size)) => Width::Fixed(size),
+                    (Width::Weight { .. }, Some(size)) => Width::Weight {
+                        weight: size,
+                        min: MIN_WIDTH,
+                    },
+                    (span, None) => span,
+                },
+            )
+            .collect();
         let mut fixed = 0.;
         let mut total = 0.;
-        for column in columns {
-            match column.width {
+        for span in &spans {
+            match *span {
                 Width::Fixed(size) => fixed += size,
                 Width::Weight { weight, .. } => total += weight,
             }
         }
         let free = (width - fixed).max(0.);
-        let sizes: Vec<f32> = columns
+        let sizes: Vec<f32> = spans
             .iter()
-            .map(|column| match column.width {
+            .map(|span| match *span {
                 Width::Fixed(size) => size,
                 Width::Weight { weight, min } => (free * weight / total).max(min),
             })
@@ -228,10 +289,10 @@ impl OpsTable {
         // Narrow columns, such as badges, keep their width while the rest give
         // up theirs to fit.
         let floor = |size: f32| size.min(84.);
-        let (weighted, floors) = columns
+        let (weighted, floors) = spans
             .iter()
             .zip(&sizes)
-            .filter(|(column, _)| matches!(column.width, Width::Weight { .. }))
+            .filter(|(span, _)| matches!(span, Width::Weight { .. }))
             .fold((0., 0.), |(sum, floors), (_, &size)| {
                 (sum + size, floors + floor(size))
             });
@@ -241,11 +302,11 @@ impl OpsTable {
             1.
         };
         let mut x = self.bounds.origin().x();
-        columns
+        spans
             .iter()
             .zip(sizes)
-            .map(|(column, size)| {
-                let size = match column.width {
+            .map(|(span, size)| {
+                let size = match span {
                     Width::Fixed(_) => size,
                     Width::Weight { .. } => floor(size) + (size - floor(size)) * kept,
                 };
@@ -265,14 +326,14 @@ impl OpsTable {
         )
     }
 
-    fn height(rows: &[Row]) -> f32 {
-        rows.iter().map(Row::height).sum()
+    fn height(&self, rows: &[Row]) -> f32 {
+        rows.iter().map(|row| row.height(self.row_height)).sum()
     }
 
     fn scroll_bar(&self, rows: &[Row]) -> Result<Option<ScrollBar>, GafError> {
         ScrollBar::new(
             self.body()?,
-            Self::height(rows),
+            self.height(rows),
             self.scroll.get(),
             false,
             false,
@@ -280,7 +341,7 @@ impl OpsTable {
     }
 
     fn clamp(&self, rows: &[Row]) -> Result<(), GafError> {
-        let limit = (Self::height(rows) - self.body()?.size().height()).max(0.);
+        let limit = (self.height(rows) - self.body()?.size().height()).max(0.);
         self.scroll.set(self.scroll.get().clamp(0., limit));
         Ok(())
     }
@@ -293,10 +354,11 @@ impl OpsTable {
         }
         let mut y = body.origin().y() - self.scroll.get();
         for (index, row) in rows.iter().enumerate() {
-            if point.y() >= y && point.y() < y + row.height() {
+            let height = row.height(self.row_height);
+            if point.y() >= y && point.y() < y + height {
                 return Some((index, y));
             }
-            y += row.height();
+            y += height;
         }
         None
     }
@@ -310,7 +372,7 @@ impl OpsTable {
             Cell::Check(_) => vec![(0, area)],
             Cell::Text(text) if text.link => {
                 let left = x + PAD + text.indent;
-                let shown = TextMeasure::width(&text.text, 13., text.style())
+                let shown = TextMeasure::width(&text.text, TABLE_TEXT, text.style())
                     .min((width - 2. * PAD - text.indent).max(0.));
                 vec![(0, rect(left, middle - 10., shown, 20.)?)]
             }
@@ -361,7 +423,7 @@ impl OpsTable {
             if point.x() < x || point.x() >= x + width {
                 continue;
             }
-            let area = rect(x, top, width, row.height())?;
+            let area = rect(x, top, width, row.height(self.row_height))?;
             if let Some((part, _)) = Self::parts(cell, area)?
                 .into_iter()
                 .find(|(_, area)| area.contains(point))
@@ -374,16 +436,62 @@ impl OpsTable {
         Ok(true)
     }
 
-    /// The column whose right edge is under `point`, in the header.
+    /// The column whose right edge is under `point`, in the header. The edge
+    /// between two labeled columns can be dragged.
     fn resize_handle(&self, point: Point) -> Option<usize> {
-        self.resize.as_ref()?;
-        let top = self.bounds.origin().y();
-        if point.y() < top || point.y() >= top + HEADER {
+        self.state.as_ref()?;
+        if !self.in_header(point) {
             return None;
         }
-        self.place(&(self.columns)())
+        let columns = (self.columns)();
+        self.place(&columns)
             .into_iter()
-            .position(|(x, width)| (point.x() - (x + width)).abs() <= 4.)
+            .enumerate()
+            .find(|&(index, (x, width))| {
+                (point.x() - (x + width)).abs() <= 4.
+                    && !columns[index].label.is_empty()
+                    && columns
+                        .get(index + 1)
+                        .is_some_and(|next| !next.label.is_empty())
+            })
+            .map(|(index, _)| index)
+    }
+
+    fn in_header(&self, point: Point) -> bool {
+        let top = self.bounds.origin().y();
+        self.bounds.contains(point) && point.y() < top + HEADER
+    }
+
+    /// Moves the dragged edge to `x`, taking width from or giving it to the
+    /// next column.
+    fn drag_column(&self, x: f32) {
+        let (Some(state), Some((index, start, origin))) = (&self.state, &self.resizing) else {
+            return;
+        };
+        let pair = start[*index] + start[index + 1];
+        let mut widths = start.clone();
+        widths[*index] = (start[*index] + x - origin)
+            .min(pair - MIN_WIDTH)
+            .max(MIN_WIDTH);
+        widths[index + 1] = pair - widths[*index];
+        state.widths.set(widths);
+    }
+
+    /// Sorts by the sortable column whose header is under `point`.
+    fn sort_at(&self, point: Point) -> bool {
+        let Some(state) = &self.state else {
+            return false;
+        };
+        let columns = (self.columns)();
+        let found = self
+            .place(&columns)
+            .into_iter()
+            .position(|(x, width)| point.x() >= x && point.x() < x + width)
+            .filter(|&index| columns[index].sortable);
+        if let Some(index) = found {
+            state.toggle_sort(index);
+        }
+        found.is_some()
     }
 
     fn move_selection(&self, delta: isize) -> Result<bool, GafError> {
@@ -401,8 +509,8 @@ impl OpsTable {
         };
         let index = choices[next];
         (rows[index].click)(Hit::Row);
-        let top: f32 = rows[..index].iter().map(Row::height).sum();
-        let bottom = top + rows[index].height();
+        let top: f32 = self.height(&rows[..index]);
+        let bottom = top + rows[index].height(self.row_height);
         let visible = self.body()?.size().height();
         if top < self.scroll.get() {
             self.scroll.set(top);
@@ -426,6 +534,7 @@ impl OpsTable {
         palette: &FluentPalette,
         cell: &Cell,
         area: Rect,
+        right_aligned: bool,
     ) -> Result<(), GafError> {
         let (x, y) = (area.origin().x(), area.origin().y());
         let (width, height) = (area.size().width(), area.size().height());
@@ -520,9 +629,20 @@ impl OpsTable {
                 } else {
                     color
                 };
-                let shown = fit(&text.text, 13., text.style(), room);
-                draw(context, left, middle, &shown, 13., text.style(), color)?;
-                let used = TextMeasure::width(&shown, 13., text.style());
+                let shown = fit(&text.text, TABLE_TEXT, text.style(), room);
+                if right_aligned {
+                    left = right - TextMeasure::width(&shown, TABLE_TEXT, text.style());
+                }
+                draw(
+                    context,
+                    left,
+                    middle,
+                    &shown,
+                    TABLE_TEXT,
+                    text.style(),
+                    color,
+                )?;
+                let used = TextMeasure::width(&shown, TABLE_TEXT, text.style());
                 if hovered(0) {
                     context.fill_rect(rect(left, middle + 9., used, 1.)?, color);
                 }
@@ -638,20 +758,44 @@ impl OpsTable {
         placed: &[(f32, f32)],
     ) -> Result<(), GafError> {
         let top = self.bounds.origin().y();
-        for (column, &(x, width)) in columns.iter().zip(placed) {
+        let sort = self.state.as_ref().and_then(|state| state.sort.get());
+        for (index, (column, &(x, width))) in columns.iter().zip(placed).enumerate() {
             if !column.label.is_empty() {
-                let shown = fit(column.label, 12., TextStyle::BODY, width - 2. * PAD);
+                let sorted = sort.filter(|&(sorted, _)| sorted == index);
+                let mark = sorted.map_or(0., |_| 16.);
+                let shown = fit(column.label, 12., TextStyle::BODY, width - 2. * PAD - mark);
+                let used = TextMeasure::width(&shown, 12., TextStyle::BODY);
+                let left = if column.right {
+                    x + width - PAD - used - mark
+                } else {
+                    x + PAD
+                };
                 draw(
                     context,
-                    x + PAD,
+                    left,
                     top + HEADER / 2.,
                     &shown,
                     12.,
                     TextStyle::BODY,
                     palette.text_secondary,
                 )?;
+                if let Some((_, descending)) = sorted {
+                    let mark = if descending {
+                        "chevron-down"
+                    } else {
+                        "chevron-up"
+                    };
+                    glyph(
+                        context,
+                        left + used + 10.,
+                        top + HEADER / 2.,
+                        mark,
+                        10.,
+                        palette.text,
+                    )?;
+                }
             }
-            if self.resize.is_some() {
+            if self.state.is_some() && !column.label.is_empty() {
                 context.fill_rect(
                     rect(x + width - 1., top + 8., 1., HEADER - 16.)?,
                     palette.divider,
@@ -708,7 +852,7 @@ impl Control for OpsTable {
         let width = self.bounds.size().width() - ScrollBar::SIZE;
         let mut y = body.origin().y() - self.scroll.get();
         for row in &rows {
-            let height = row.height();
+            let height = row.height(self.row_height);
             if y >= bottom {
                 break;
             }
@@ -723,10 +867,10 @@ impl Control for OpsTable {
                 {
                     clip.fill_rect(area, palette.subtle_hover);
                 }
-                for (cell, &(x, width)) in row.cells.iter().zip(&placed) {
+                for ((cell, &(x, width)), column) in row.cells.iter().zip(&placed).zip(&columns) {
                     let area = rect(x, y, width, height)?;
                     let mut cell_clip = clip.push_clip(area);
-                    self.paint_cell(&mut cell_clip, &palette, cell, area)?;
+                    self.paint_cell(&mut cell_clip, &palette, cell, area, column.right)?;
                 }
                 clip.fill_rect(
                     rect(area.origin().x(), y + height - 1., width, 1.)?,
@@ -798,15 +942,16 @@ impl Control for OpsTable {
                 }
                 if let Some(index) = self.resize_handle(*point) {
                     let columns = (self.columns)();
-                    let (_, width) = self.place(&columns)[index];
-                    if let Width::Weight { weight, .. } = columns[index].width {
-                        self.resizing = Some((index, weight, weight / width.max(1.), point.x()));
-                        return Ok(true);
-                    }
+                    let widths = self.place(&columns).into_iter().map(|(_, w)| w).collect();
+                    self.resizing = Some((index, widths, point.x()));
+                    return Ok(true);
                 }
                 Ok(false)
             }
             InputEvent::ActivateAt(point) => {
+                if self.in_header(*point) {
+                    return Ok(self.resize_handle(*point).is_some() || self.sort_at(*point));
+                }
                 if let Some(bar) = self
                     .scroll_bar(&(self.rows)())?
                     .filter(|bar| bar.track().contains(*point))
@@ -817,10 +962,8 @@ impl Control for OpsTable {
                 self.click(*point)
             }
             InputEvent::PointerMoved(point) => {
-                if let Some((index, weight, scale, start)) = self.resizing {
-                    if let Some(resize) = &self.resize {
-                        resize(index, weight + (point.x() - start) * scale);
-                    }
+                if self.resizing.is_some() {
+                    self.drag_column(point.x());
                     return Ok(true);
                 }
                 match (self.grab, self.scroll_bar(&(self.rows)())?) {
@@ -865,9 +1008,10 @@ impl Control for OpsTable {
         let mut y = body.origin().y() - self.scroll.get();
         let mut items = Vec::new();
         for row in (self.rows)() {
+            let height = row.height(self.row_height);
             let top = y.max(body.origin().y());
-            let end = (y + row.height()).min(bottom);
-            y += row.height();
+            let end = (y + height).min(bottom);
+            y += height;
             if end <= top {
                 continue;
             }

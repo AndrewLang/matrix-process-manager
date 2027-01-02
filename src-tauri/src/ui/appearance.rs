@@ -1,14 +1,6 @@
 //! The operating system's light or dark mode and accent color, followed by the
 //! System theme.
 
-/// Zooms the System theme from GAF's 14 px text to the size of the OS's own
-/// UI text: 12 px on Windows, 13 px on macOS.
-pub const SYSTEM_ZOOM: f32 = if cfg!(target_os = "macos") {
-    13. / 14.
-} else {
-    12. / 14.
-};
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Appearance {
     pub dark: bool,

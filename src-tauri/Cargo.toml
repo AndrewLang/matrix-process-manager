@@ -9,7 +9,7 @@ edition = "2021"
 name = "prism_lib"
 
 [dependencies]
-gaf = { git = "https://github.com/AndrewLang/matrix-gaf", rev = "ce08e447d01af299016a46aad62d2bcf5ffd20cf", features = ["clipboard"] }
+gaf = { git = "https://github.com/AndrewLang/matrix-gaf", rev = "044332092582febb86206fbbd85d4d0e333b33fc", features = ["clipboard"] }
 taffy = { version = "0.17", default-features = false, features = [
     "std",
     "taffy_tree",
@@ -49,8 +49,11 @@ plist = "1"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_Performance",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
@@ -63,8 +66,3 @@ winreg = "0.55"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
-
-# TEMPORARY, do not commit: builds against the local GAF (UiZoom, IconSource)
-# until it is pushed and the `gaf` rev above pins that commit.
-[patch."https://github.com/AndrewLang/matrix-gaf"]
-gaf = { path = "D:/Code/Github/matrix-gaf/crates/gaf" }

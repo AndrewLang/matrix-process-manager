@@ -910,7 +910,9 @@ impl DiskCleanupManager {
     fn volumes() -> Vec<DiskVolumeUsage> {
         use std::os::windows::process::CommandExt;
 
-        let script = "$system=$env:SystemDrive;Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3'|Sort-Object DeviceID|ForEach-Object{\"VOL|$($_.DeviceID)|$($_.VolumeName)|$($_.Size)|$($_.FreeSpace)|$($_.DeviceID -eq $system)\"}";
+        // Removable (2) and fixed (3) drives; ones that are not ready report no
+        // size and are skipped when parsing.
+        let script = "$system=$env:SystemDrive;Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2 OR DriveType=3'|Sort-Object DeviceID|ForEach-Object{\"VOL|$($_.DeviceID)|$($_.VolumeName)|$($_.Size)|$($_.FreeSpace)|$($_.DeviceID -eq $system)\"}";
         let Ok(output) = std::process::Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
             .creation_flags(0x08000000)

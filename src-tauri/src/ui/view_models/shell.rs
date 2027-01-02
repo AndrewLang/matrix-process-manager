@@ -4,14 +4,13 @@ use super::*;
 use crate::{
     commands,
     ui::{
-        appearance::SYSTEM_ZOOM,
         kit::TextInput,
         mvvm::{background, spawn},
         platform,
         settings::Settings,
     },
 };
-use gaf::{view_model, Delay, DialogService, Signal, Subscription, UiZoom, ViewModelRef};
+use gaf::{view_model, Delay, DialogService, Signal, Subscription, ViewModelRef};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 pub const NAV: [(&str, &str, &str); 11] = [
@@ -196,12 +195,11 @@ impl ShellViewModel {
 
 impl ShellViewModel {
     fn apply_theme(&self) {
-        let (look, zoom) = if self.app.system_theme() {
-            (ViewModelRef::from(self.system_look.clone()), SYSTEM_ZOOM)
+        let look = if self.app.system_theme() {
+            ViewModelRef::from(self.system_look.clone())
         } else {
-            (ViewModelRef::from(self.prism_look.clone()), 1.)
+            ViewModelRef::from(self.prism_look.clone())
         };
-        UiZoom::set(zoom).expect("a supported zoom");
         if self.look.get().is_none_or(|current| current != look) {
             self.settings_dialog.close();
             self.look.set(Some(look));

@@ -6,6 +6,9 @@ use gaf::{
 };
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
+/// The size of table text, as in Task Manager.
+pub const TABLE_TEXT: f32 = 12.;
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Ink {
     Primary,

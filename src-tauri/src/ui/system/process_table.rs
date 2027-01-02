@@ -1,7 +1,7 @@
 //! The grouped process table, painted like GAF Gallery's Process Monitor: only
 //! rows in view are drawn, with usage shading and column totals.
 
-use super::widgets::{draw, fit, glyph};
+use super::widgets::{draw, fit, glyph, TABLE_TEXT};
 use crate::{
     models::{ProcessInfo, ProcessRow},
     ui::{
@@ -435,14 +435,14 @@ impl ProcessTable {
                     Self::heat(palette, load),
                 );
             }
-            let shown = fit(&text, 13., TextStyle::BODY, slot.width - 20.);
+            let shown = fit(&text, TABLE_TEXT, TextStyle::BODY, slot.width - 20.);
             if COLUMNS[slot.column].2 {
                 text_right(
                     context,
                     slot.x + slot.width - 10.,
                     middle,
                     &shown,
-                    13.,
+                    TABLE_TEXT,
                     TextStyle::BODY,
                     palette.text,
                 )?;
@@ -452,7 +452,7 @@ impl ProcessTable {
                     slot.x + 12.,
                     middle,
                     &shown,
-                    13.,
+                    TABLE_TEXT,
                     TextStyle::BODY,
                     palette.text_secondary,
                 )?;
@@ -495,13 +495,13 @@ impl ProcessTable {
         if width <= 0. {
             return Ok(());
         }
-        let name = fit(&members[0].info.name, 13., TextStyle::BODY, width);
+        let name = fit(&members[0].info.name, TABLE_TEXT, TextStyle::BODY, width);
         draw(
             context,
             text_x,
             middle - 8.,
             &name,
-            13.,
+            TABLE_TEXT,
             TextStyle::BODY,
             palette.text,
         )?;

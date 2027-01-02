@@ -16,6 +16,7 @@ mod ssh;
 mod startup;
 mod storage;
 mod system;
+mod table_state;
 
 pub use app::{AppViewModel, Confirm, SettingsStore};
 pub use console::ConsoleViewModel;
@@ -33,3 +34,4 @@ pub use ssh::SshViewModel;
 pub use startup::StartupViewModel;
 pub use storage::StorageViewModel;
 pub use system::SystemViewModel;
+pub use table_state::TableState;

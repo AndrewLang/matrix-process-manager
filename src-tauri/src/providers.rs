@@ -5,7 +5,7 @@ use crate::models::{
     ProcessInfo, ProcessMetrics, ProcessRow, ProcessSnapshot, WindowsInfo,
 };
 #[cfg(windows)]
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
@@ -1154,6 +1154,8 @@ struct DiskUsageCollector {
     write_counter: windows_sys::Win32::System::Performance::PDH_HCOUNTER,
     ready: bool,
     details: Vec<DiskDriveDetails>,
+    /// The drives with media at the last sample.
+    present: Option<BTreeSet<usize>>,
 }
 
 #[cfg(windows)]
@@ -1211,6 +1213,7 @@ impl DiskUsageCollector {
             write_counter,
             ready: false,
             details: DiskDriveDetailsReader::read(),
+            present: None,
         }
     }
 
@@ -1239,10 +1242,29 @@ impl DiskUsageCollector {
         let response = self.double_counter_array(self.response_counter);
         let read = self.double_counter_array(self.read_counter);
         let write = self.double_counter_array(self.write_counter);
-        let mut drives = active
+        // Empty card readers and drives without a disc are not shown.
+        let ready = active
             .into_iter()
             .filter_map(|(instance, active_time_percent)| {
                 let disk_index = Self::disk_index(&instance)?;
+                Self::has_media(disk_index).then_some((instance, disk_index, active_time_percent))
+            })
+            .collect::<Vec<_>>();
+        let present = ready
+            .iter()
+            .map(|(_, disk_index, _)| *disk_index)
+            .collect::<BTreeSet<_>>();
+        if self
+            .present
+            .replace(present.clone())
+            .is_some_and(|previous| previous != present)
+        {
+            // Read the inserted media's capacity and drive letters.
+            self.details = DiskDriveDetailsReader::read();
+        }
+        let mut drives = ready
+            .into_iter()
+            .map(|(instance, disk_index, active_time_percent)| {
                 let details = self
                     .details
                     .iter()
@@ -1252,7 +1274,7 @@ impl DiskUsageCollector {
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| format!("Disk {disk_index}"));
 
-                Some(DiskDriveUsage {
+                DiskDriveUsage {
                     name,
                     labels: details
                         .map(|details| details.labels.clone())
@@ -1274,7 +1296,7 @@ impl DiskUsageCollector {
                     system_disk: details.map(|details| details.system_disk),
                     page_file: details.map(|details| details.page_file),
                     disk_type: details.and_then(|details| details.disk_type.clone()),
-                })
+                }
             })
             .collect::<Vec<_>>();
 
@@ -1350,6 +1372,48 @@ impl DiskUsageCollector {
 
     fn disk_index(instance: &str) -> Option<usize> {
         instance.split_whitespace().next()?.parse().ok()
+    }
+
+    /// Whether physical disk `index` has media to read. A disk that cannot be
+    /// opened counts as having it, so errors never hide drives.
+    fn has_media(index: usize) -> bool {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+            Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
+            System::{Ioctl::IOCTL_STORAGE_CHECK_VERIFY2, IO::DeviceIoControl},
+        };
+
+        let path = GpuUsageCollector::wide(&format!("\\\\.\\PhysicalDrive{index}"));
+        // Querying needs no access rights, so it works without elevation.
+        let device = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if device == INVALID_HANDLE_VALUE {
+            return true;
+        }
+        let mut returned = 0;
+        let ready = unsafe {
+            DeviceIoControl(
+                device,
+                IOCTL_STORAGE_CHECK_VERIFY2,
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        } != 0;
+        unsafe { CloseHandle(device) };
+        ready
     }
 }
 

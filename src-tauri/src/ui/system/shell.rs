@@ -119,17 +119,18 @@ impl Control for Brand {
     fn paint(&self, context: &mut RenderContext) -> Result<(), GafError> {
         let origin = self.bounds.origin();
         let middle = origin.y() + self.bounds.size().height() / 2.;
-        if let Some(image) = kit::embedded("img/app-icon.png", 20.) {
+        // Sized and spaced like Task Manager's title.
+        if let Some(image) = kit::embedded("img/app-icon.png", 16.) {
             let area = Rect::new(
-                Point::new(origin.x() + 14., middle - 10.)?,
-                Size::new(20., 20.)?,
+                Point::new(origin.x() + 16., middle - 8.)?,
+                Size::new(16., 16.)?,
             )?;
             context.mark_system_menu_area(area);
             context.draw_image(area, image);
         }
         draw(
             context,
-            origin.x() + 44.,
+            origin.x() + 56.,
             middle,
             "Prism",
             12.,
@@ -290,7 +291,7 @@ impl View<SystemLook> for SystemView {
             ),
             (
                 "Sponsor on GitHub",
-                "heart",
+                "github",
                 Action::new(|| platform::open_url("https://github.com/sponsors/AndrewLang")),
             ),
             (
@@ -345,7 +346,7 @@ impl View<SystemLook> for SystemView {
         )?;
         let header = ui.container(
             &page,
-            Panel::column("Page title", vec![Track::Px(36.)]).padding_each([56., 44., 8., 0.]),
+            Panel::column("Page title", vec![Track::Px(36.)]).padding_each([24., 44., 8., 0.]),
         )?;
         let title_look = look.clone();
         let title_shell = shell.clone();

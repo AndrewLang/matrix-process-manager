@@ -786,7 +786,7 @@ fn aside(
         &title,
         Label::new(theme, move || {
             let count = shown.scan.get().map_or(0, |scan| scan.volumes.len());
-            format!("{count} fixed drives")
+            format!("{count} drives")
         })
         .size(12.)
         .secondary(),

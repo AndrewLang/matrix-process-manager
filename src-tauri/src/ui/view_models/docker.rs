@@ -52,6 +52,9 @@ pub struct DockerViewModel {
     pub logs_text: Signal<String>,
     pub logs_loading: Signal<bool>,
     pub acting: Signal<bool>,
+    pub containers_table: Rc<TableState>,
+    pub images_table: Rc<TableState>,
+    pub registry_table: Rc<TableState>,
 }
 
 impl DockerViewModel {
@@ -198,5 +201,21 @@ impl DockerViewModel {
             collapsed.insert(key.to_string());
         }
         self.collapsed.set(collapsed);
+    }
+
+    pub fn expand_all(&self) {
+        self.collapsed.set(HashSet::new());
+    }
+
+    /// Collapses every compose project's group.
+    pub fn collapse_all(&self) {
+        let projects = self.dashboard.get().map_or_else(HashSet::new, |dashboard| {
+            dashboard
+                .containers
+                .iter()
+                .filter_map(|container| container.parent_name.clone())
+                .collect()
+        });
+        self.collapsed.set(projects);
     }
 }

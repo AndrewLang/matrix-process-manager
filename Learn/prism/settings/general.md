@@ -15,9 +15,8 @@ General settings control core behavior.
 
 - **Theme** — **Prism** (default) is the app's own dark look. **System** matches
   your operating system: Windows 11 or macOS controls laid out like GAF Gallery
-  with Bootstrap icons, text at the size of the system UI font, following your
-  light or dark mode and accent color, and updating when you change them. The
-  terminal keeps its own theme.
+  with Bootstrap icons, following your light or dark mode and accent color, and
+  updating when you change them. The terminal keeps its own theme.
 - **Start with Windows** — launch Prism automatically when Windows starts.
   Windows only.
 - **Minimize to system tray** — minimize to the system tray instead of the

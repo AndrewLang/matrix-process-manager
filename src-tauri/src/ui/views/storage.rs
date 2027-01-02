@@ -1011,7 +1011,7 @@ fn volumes_aside(
                 .child(
                     div()
                         .text_color(rgb(MUTED))
-                        .child(format!("{} fixed drives", volumes.len())),
+                        .child(format!("{} drives", volumes.len())),
                 ),
         )
         .child(

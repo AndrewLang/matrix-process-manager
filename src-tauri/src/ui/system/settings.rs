@@ -671,7 +671,8 @@ impl PanelLayout for CardColumn {
         bounds: Rect,
     ) -> Result<BTreeMap<StableId, Rect>, GafError> {
         let width = Self::width(bounds.size().width());
-        let x = bounds.origin().x() + (bounds.size().width() - width) / 2.;
+        // Left-aligned with the page title.
+        let x = bounds.origin().x() + Self::SIDE;
         let mut y = bounds.origin().y();
         let bottom = y + bounds.size().height();
         let mut result = BTreeMap::new();

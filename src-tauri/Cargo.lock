@@ -1181,6 +1181,7 @@ dependencies = [
 [[package]]
 name = "gaf"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-binding",
  "gaf-canvas",
@@ -1217,6 +1218,7 @@ dependencies = [
 [[package]]
 name = "gaf-binding"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
  "gaf-diagnostics",
@@ -1227,6 +1229,7 @@ dependencies = [
 [[package]]
 name = "gaf-canvas"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
  "gaf-render",
@@ -1235,6 +1238,7 @@ dependencies = [
 [[package]]
 name = "gaf-config"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-reactive",
  "serde",
@@ -1244,6 +1248,7 @@ dependencies = [
 [[package]]
 name = "gaf-controls"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-binding",
  "gaf-core",
@@ -1264,10 +1269,12 @@ dependencies = [
 [[package]]
 name = "gaf-core"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 
 [[package]]
 name = "gaf-di"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
 ]
@@ -1275,6 +1282,7 @@ dependencies = [
 [[package]]
 name = "gaf-diagnostics"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
 ]
@@ -1282,6 +1290,7 @@ dependencies = [
 [[package]]
 name = "gaf-icons"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-render",
  "gaf-text",
@@ -1290,6 +1299,7 @@ dependencies = [
 [[package]]
 name = "gaf-interaction"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "futures-channel",
  "gaf-core",
@@ -1298,6 +1308,7 @@ dependencies = [
 [[package]]
 name = "gaf-layout"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
 ]
@@ -1305,6 +1316,7 @@ dependencies = [
 [[package]]
 name = "gaf-macros"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1314,6 +1326,7 @@ dependencies = [
 [[package]]
 name = "gaf-media"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
 ]
@@ -1321,6 +1334,7 @@ dependencies = [
 [[package]]
 name = "gaf-mvvm"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
  "gaf-di",
@@ -1331,6 +1345,7 @@ dependencies = [
 [[package]]
 name = "gaf-platform"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
 ]
@@ -1338,6 +1353,7 @@ dependencies = [
 [[package]]
 name = "gaf-property"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
  "gaf-reactive",
@@ -1346,6 +1362,7 @@ dependencies = [
 [[package]]
 name = "gaf-provider-desktop"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -1381,6 +1398,7 @@ dependencies = [
 [[package]]
 name = "gaf-provider-taffy"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
  "gaf-layout",
@@ -1390,6 +1408,7 @@ dependencies = [
 [[package]]
 name = "gaf-provider-text"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "cosmic-text",
  "gaf-core",
@@ -1399,6 +1418,7 @@ dependencies = [
 [[package]]
 name = "gaf-provider-web"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
  "gaf-diagnostics",
@@ -1421,6 +1441,7 @@ dependencies = [
 [[package]]
 name = "gaf-provider-wgpu"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "bytemuck",
  "futures-channel",
@@ -1434,6 +1455,7 @@ dependencies = [
 [[package]]
 name = "gaf-reactive"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
 ]
@@ -1441,6 +1463,7 @@ dependencies = [
 [[package]]
 name = "gaf-render"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
  "gaf-diagnostics",
@@ -1450,6 +1473,7 @@ dependencies = [
 [[package]]
 name = "gaf-runtime"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
  "gaf-di",
@@ -1460,6 +1484,7 @@ dependencies = [
 [[package]]
 name = "gaf-style"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
 ]
@@ -1467,6 +1492,7 @@ dependencies = [
 [[package]]
 name = "gaf-tasks"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -1477,6 +1503,7 @@ dependencies = [
 [[package]]
 name = "gaf-text"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
 ]
@@ -1484,6 +1511,7 @@ dependencies = [
 [[package]]
 name = "gaf-ui-core"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
  "gaf-layout",
@@ -1494,6 +1522,7 @@ dependencies = [
 [[package]]
 name = "gaf-virtualization"
 version = "0.1.0"
+source = "git+https://github.com/AndrewLang/matrix-gaf?rev=044332092582febb86206fbbd85d4d0e333b33fc#044332092582febb86206fbbd85d4d0e333b33fc"
 dependencies = [
  "gaf-core",
 ]
