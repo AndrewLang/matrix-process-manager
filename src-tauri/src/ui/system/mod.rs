@@ -2,8 +2,10 @@
 //! operating system's mode and accent.
 
 mod console;
+mod consumers;
 mod dashboard;
 mod docker;
+mod hint;
 mod layout;
 mod network;
 mod ops_common;
@@ -15,6 +17,7 @@ mod processes;
 mod scan;
 mod settings;
 mod shell;
+mod side_pane;
 mod ssh;
 mod startup;
 mod storage;

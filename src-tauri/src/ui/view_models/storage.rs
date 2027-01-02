@@ -1,4 +1,4 @@
-use super::{AppViewModel, Confirm, MonitorViewModel};
+use super::{AppViewModel, Confirm, MonitorViewModel, TableState};
 use crate::{
     commands,
     models::*,
@@ -26,6 +26,9 @@ pub struct StorageViewModel {
     pub selected: Signal<HashSet<String>>,
     pub insights_tab: Signal<bool>,
     pub table: Signal<bool>,
+    /// Column widths and sort of the Table view's candidates and insights.
+    pub candidates_table: Rc<TableState>,
+    pub insights_table: Rc<TableState>,
 }
 
 impl StorageViewModel {

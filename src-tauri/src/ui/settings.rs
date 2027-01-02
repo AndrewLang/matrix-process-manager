@@ -31,6 +31,8 @@ pub struct Settings {
     pub window_x: Option<f32>,
     pub window_y: Option<f32>,
     pub window_maximized: bool,
+    /// Side panes collapsed to a strip in the System theme.
+    pub collapsed_panes: Vec<String>,
 }
 
 impl Default for Settings {
@@ -76,6 +78,7 @@ impl Default for Settings {
             window_x: None,
             window_y: None,
             window_maximized: false,
+            collapsed_panes: Vec::new(),
         }
     }
 }

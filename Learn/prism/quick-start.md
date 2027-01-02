@@ -21,6 +21,13 @@ Prism has three main regions:
 
 You can resize the sidebar by dragging its right edge.
 
+Table columns can be resized by dragging their borders, and sorted by clicking
+their headers. Side panes, such as details panels, collapse with the arrow
+button in their header and remember that choice.
+
+The status bar shows the free space on your system drive, highlighted when less
+than 10% is free, followed by live usage figures.
+
 ## 3. Watch Live System Data
 
 1. Stay on the **Dashboard** to see summary metrics for CPU, GPU, memory, disk,

@@ -2,9 +2,11 @@
 //! Registry and Remote tabs, container logs and the selection's actions.
 
 use super::{
+    hint::{hint, hint_items},
     layout::{Panel, Track},
     ops_common::{self, binding, id_of},
-    ops_table::{ActionButton, Cell, Column, Hit, OpsTable, Row, Text, Width},
+    ops_table::{ActionButton, Cell, Column, Hit, OpsTable, Row, Text},
+    side_pane::{self, side_pane, Side},
     widgets::{bi, fit, Action, Ink, Keep, Label},
 };
 use crate::{
@@ -16,15 +18,15 @@ use crate::{
 };
 use gaf::{
     BindError, Button, ButtonAppearance, ControlTreeBuilder, DescriptionList, EmptyState, GafError,
-    PasswordBox, SelectorBar, SelectorBarItem, Signal, StableId, TableCell, TableColumn,
-    TableColumnWidth, TableRow, TableView, TerminalBuffer, TerminalView, TextBox, TextStyle,
-    ThemeService, ToggleControl, View, ViewBuilder, ViewScope,
+    PasswordBox, SelectorBar, SelectorBarItem, Signal, StableId, TerminalBuffer, TerminalView,
+    TextBox, TextStyle, ThemeService, ToggleControl, ToolTip, View, ViewBuilder, ViewScope,
 };
 use std::{any::Any, rc::Rc};
 
 const TABS: [&str; 4] = ["Containers", "Images", "Registry", "Remote"];
 const ASIDE_WIDTH: f32 = 320.;
 const ASIDE_HEIGHT: f32 = 510.;
+const ASIDE_PANE: &str = "docker";
 /// The width of the values in the aside's lists.
 const VALUE_WIDTH: f32 = 220.;
 
@@ -54,12 +56,15 @@ impl View<DockerViewModel> for DockerPage {
         )?;
         stats(ui, &page, &theme, &vm)?;
         ops_common::notices(ui, &page, &theme, &vm.error, Some(&vm.app.message))?;
+        let pane = vm.app.clone();
         let body = ui.container(
             &page,
-            Panel::row(
-                "Docker resources",
-                vec![Track::Fill(1.), Track::Px(ASIDE_WIDTH)],
-            )
+            Panel::adaptive_row("Docker resources", move |_| {
+                vec![
+                    Track::Fill(1.),
+                    Track::Px(side_pane::width(&pane, ASIDE_PANE, ASIDE_WIDTH)),
+                ]
+            })
             .gap(12.),
         )?;
         resources(ui, &body, &theme, &vm)?;
@@ -214,7 +219,7 @@ fn resources(
     let mut keep = Subscriptions::new();
     tab_bar(ui, &card, theme, vm, &mut keep)?;
     controls(ui, &card, theme, vm)?;
-    content(ui, &card, theme, vm, &mut keep)?;
+    content(ui, &card, theme, vm)?;
     logs(ui, &card, theme, vm, &mut keep, logs_shown)?;
     ui.add(&card, Keep(keep))?;
     Ok(())
@@ -227,12 +232,17 @@ fn tab_bar(
     vm: &Rc<DockerViewModel>,
     keep: &mut Subscriptions,
 ) -> Result<(), BindError> {
+    let listing = vm.clone();
     let row = ui.container(
         parent,
-        Panel::row(
-            "Docker commands",
-            vec![Track::Fill(1.), Track::Px(24.), Track::Px(104.)],
-        )
+        Panel::adaptive_row("Docker commands", move |_| {
+            let mut tracks = vec![Track::Fill(1.), Track::Px(24.)];
+            if lists_containers(&listing) {
+                tracks.extend([Track::Px(32.), Track::Px(32.)]);
+            }
+            tracks.push(Track::Px(104.));
+            tracks
+        })
         .gap(8.)
         .padding_each([0., 0., 12., 0.]),
     )?;
@@ -251,25 +261,60 @@ fn tab_bar(
         .enumerate()
         .map(|(index, title)| SelectorBarItem::new(key(index), *title, key(index)))
         .collect::<Result<Vec<_>, _>>()?;
+    let tabs = SelectorBar::new("Docker resources", items, selected)?.with_theme(theme.clone());
     ui.add(
         &row,
-        SelectorBar::new("Docker resources", items, selected)?.with_theme(theme.clone()),
+        hint_items(theme, tabs, |item| {
+            Some(match item.name() {
+                "Remote" => "Connect to a remote Docker host".into(),
+                name => format!("Show {}", name.to_lowercase()),
+            })
+        }),
     )?;
     ui.add(&row, ops_common::spinner(theme, "Loading", &vm.loading)?)?;
+    for (label, icon, collapse) in [
+        ("Expand all", "arrows-expand", false),
+        ("Collapse all", "arrows-collapse", true),
+    ] {
+        let listing = vm.clone();
+        let slot = ui.container(
+            &row,
+            Panel::column(label, vec![Track::Fill(1.)])
+                .padding_each([0., 8., 0., 8.])
+                .visible_when(move || lists_containers(&listing)),
+        )?;
+        let model = vm.clone();
+        let run = Action::new(move || {
+            if collapse {
+                model.collapse_all();
+            } else {
+                model.expand_all();
+            }
+        });
+        let button = Button::icon_only(label, bi(icon), run)?
+            .with_appearance(ButtonAppearance::Subtle)
+            .with_theme(theme.clone(), None);
+        ui.add(
+            &slot,
+            ToolTip::around(button, Signal::new(label.to_owned()).read_only())?
+                .with_theme(theme.clone()),
+        )?;
+    }
     let refresh = ui.container(
         &row,
         Panel::column("Refresh", vec![Track::Fill(1.)]).padding_each([0., 8., 0., 8.]),
     )?;
     let load = vm.clone();
     let idle = vm.clone();
+    let reload = ops_common::button(
+        theme,
+        "Refresh",
+        Action::new(move || load.load()).enabled_when(move || !idle.loading.get()),
+    )?
+    .with_icon(bi("arrow-clockwise"));
     ui.add(
         &refresh,
-        ops_common::button(
-            theme,
-            "Refresh",
-            Action::new(move || load.load()).enabled_when(move || !idle.loading.get()),
-        )?
-        .with_icon(bi("arrow-clockwise")),
+        hint(theme, reload, "Reload containers and images"),
     )?;
     Ok(())
 }
@@ -314,10 +359,12 @@ fn controls(
         &containers,
         ops_common::text_box(theme, "Search containers", &vm.filter, "Search"),
     )?;
+    let running_only =
+        ToggleControl::toggle_switch("Only show running containers", vm.only_running.clone())?
+            .with_theme(theme.clone());
     ui.add(
         &containers,
-        ToggleControl::toggle_switch("Only show running containers", vm.only_running.clone())?
-            .with_theme(theme.clone()),
+        hint(theme, running_only, "Hide stopped containers"),
     )?;
     let counted = vm.clone();
     ui.add(
@@ -327,16 +374,7 @@ fn controls(
             let containers = dashboard
                 .as_ref()
                 .map_or(&[][..], |d| d.containers.as_slice());
-            let collapsed = counted.collapsed.get();
-            let shown = visible_containers(&counted, containers)
-                .into_iter()
-                .filter(|index| {
-                    containers[*index]
-                        .parent_name
-                        .as_ref()
-                        .is_none_or(|parent| !collapsed.contains(parent))
-                })
-                .count();
+            let shown = visible_containers(&counted, containers).len();
             format!("{shown} / {}", containers.len())
         })
         .secondary()
@@ -410,13 +448,14 @@ fn controls(
         ops_common::spinner(theme, "Loading registry", &vm.registry_loading)?,
     )?;
     let idle = vm.clone();
+    let list_button = ops_common::button(
+        theme,
+        "List",
+        list.enabled_when(move || !idle.registry_loading.get()),
+    )?;
     ui.add(
         &login,
-        ops_common::button(
-            theme,
-            "List",
-            list.enabled_when(move || !idle.registry_loading.get()),
-        )?,
+        hint(theme, list_button, "List the images in this registry"),
     )?;
     let found = ui.container(
         &registry,
@@ -481,13 +520,14 @@ fn controls(
         ops_common::spinner(theme, "Connecting", &vm.loading)?,
     )?;
     let idle = vm.clone();
+    let connect_button = ops_common::button(
+        theme,
+        "Connect",
+        connect.enabled_when(move || !idle.loading.get()),
+    )?;
     ui.add(
         &target,
-        ops_common::button(
-            theme,
-            "Connect",
-            connect.enabled_when(move || !idle.loading.get()),
-        )?,
+        hint(theme, connect_button, "List containers on the SSH host"),
     )?;
     Ok(())
 }
@@ -497,7 +537,6 @@ fn content(
     parent: &ViewScope,
     theme: &ThemeService,
     vm: &Rc<DockerViewModel>,
-    keep: &mut Subscriptions,
 ) -> Result<(), BindError> {
     // Only one of these is visible at a time.
     let holder = ui.container(parent, Panel::column("Content", vec![Track::Fill(1.)]))?;
@@ -516,10 +555,10 @@ fn content(
     container_table(ui, &containers, theme, vm)?;
 
     let images = slot(ui, "Images", |vm| vm.tab.get() == 1 && !not_installed(vm))?;
-    image_table(ui, &images, theme, vm, keep)?;
+    image_table(ui, &images, theme, vm)?;
 
     let registry = slot(ui, "Registry images", |vm| vm.tab.get() == 2)?;
-    registry_table(ui, &registry, theme, vm, keep)?;
+    registry_table(ui, &registry, theme, vm)?;
 
     let remote = slot(ui, "Remote Docker", |vm| {
         vm.tab.get() == 3 && vm.host.get().is_none()
@@ -549,12 +588,10 @@ fn content(
         ),
     ] {
         let load = vm.clone();
-        ui.add(
-            &panel,
-            EmptyState::new(theme, bi("box-seam"), title)
-                .with_message(message)
-                .with_action("Refresh", Action::new(move || load.load())),
-        )?;
+        let empty = EmptyState::new(theme, bi("box-seam"), title)
+            .with_message(message)
+            .with_action("Refresh", Action::new(move || load.load()));
+        ui.add(&panel, hint(theme, empty, "Check for Docker again"))?;
     }
     Ok(())
 }
@@ -603,14 +640,21 @@ fn port_links(ports: &str) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-fn actions(running: bool, acting: bool) -> Cell {
+fn actions(running: bool, acting: bool, all: bool) -> Cell {
+    let (start, restart) = if all {
+        ("Start all", "Restart all")
+    } else {
+        ("Start", "Restart")
+    };
     Cell::Actions(vec![
         ActionButton {
             glyph: "play-fill",
+            label: start,
             enabled: !running && !acting,
         },
         ActionButton {
             glyph: "arrow-clockwise",
+            label: restart,
             enabled: running && !acting,
         },
     ])
@@ -637,6 +681,11 @@ fn group_row(vm: &Rc<DockerViewModel>, name: &str, members: &[&DockerContainer])
         key: id_of(&format!("group\n{name}")),
         selected: false,
         selectable: false,
+        hint: Some(if vm.collapsed.get().contains(name) {
+            "Expand"
+        } else {
+            "Collapse"
+        }),
         cells: vec![
             Cell::Check(checked),
             Cell::Chevron(!vm.collapsed.get().contains(name)),
@@ -645,7 +694,7 @@ fn group_row(vm: &Rc<DockerViewModel>, name: &str, members: &[&DockerContainer])
             Cell::Text(Text::new("-").secondary()),
             Cell::Empty,
             Cell::Empty,
-            actions(running, vm.acting.get()),
+            actions(running, vm.acting.get(), true),
         ],
         click: Box::new(move |hit| match hit {
             Hit::Part { column: 0, .. } => model.set_checked(&ids, !checked),
@@ -659,7 +708,7 @@ fn container_row(vm: &Rc<DockerViewModel>, container: &DockerContainer, child: b
     let id = container.id.clone();
     let checked = vm.checked.get().contains(&id);
     let mut name = Text::new(container.name.clone());
-    name.link = true;
+    name.link = Some("Show logs");
     name.indent = if child { 20. } else { 0. };
     name.tag = container.service_name.clone();
     let links = port_links(&container.ports);
@@ -673,6 +722,7 @@ fn container_row(vm: &Rc<DockerViewModel>, container: &DockerContainer, child: b
         key: id_of(&id),
         selected: vm.selected_container.get().as_ref() == Some(&id),
         selectable: true,
+        hint: Some("Show details"),
         cells: vec![
             Cell::Check(checked),
             Cell::Empty,
@@ -681,7 +731,7 @@ fn container_row(vm: &Rc<DockerViewModel>, container: &DockerContainer, child: b
             Cell::Text(Text::new(container.id.clone()).mono()),
             Cell::Lines(lines),
             Cell::Text(Text::new(container.image.clone()).accent()),
-            actions(container.running, vm.acting.get()),
+            actions(container.running, vm.acting.get(), false),
         ],
         click: Box::new(move |hit| match hit {
             Hit::Part { column: 0, .. } => model.set_checked(std::slice::from_ref(&id), !checked),
@@ -701,7 +751,19 @@ fn container_row(vm: &Rc<DockerViewModel>, container: &DockerContainer, child: b
     }
 }
 
-/// Compose groups first, then the standalone containers.
+/// A container column's value; the columns after the chevron and dot.
+fn container_value(container: &DockerContainer, column: usize) -> String {
+    match column {
+        3 => container.name.clone(),
+        4 => container.id.clone(),
+        5 => container.ports.clone(),
+        6 => container.image.clone(),
+        _ => String::new(),
+    }
+}
+
+/// Compose groups first, then the standalone containers; a sort orders them
+/// together and each group's members.
 fn container_rows(vm: &Rc<DockerViewModel>) -> Vec<Row> {
     let Some(dashboard) = vm.dashboard.get() else {
         return Vec::new();
@@ -709,33 +771,46 @@ fn container_rows(vm: &Rc<DockerViewModel>) -> Vec<Row> {
     let containers = &dashboard.containers;
     let visible = visible_containers(vm, containers);
     let collapsed = vm.collapsed.get();
-    let mut parents: Vec<&String> = Vec::new();
+    let mut entries: Vec<(Option<&String>, Vec<&DockerContainer>)> = Vec::new();
     for index in &visible {
-        if let Some(parent) = &containers[*index].parent_name {
-            if !parents.contains(&parent) {
-                parents.push(parent);
-            }
+        let container = &containers[*index];
+        let Some(parent) = &container.parent_name else {
+            continue;
+        };
+        match entries.iter_mut().find(|(name, _)| *name == Some(parent)) {
+            Some((_, members)) => members.push(container),
+            None => entries.push((Some(parent), vec![container])),
         }
     }
-    let mut rows = Vec::new();
-    for parent in parents {
-        let members: Vec<&DockerContainer> = visible
-            .iter()
-            .map(|index| &containers[*index])
-            .filter(|c| c.parent_name.as_ref() == Some(parent))
-            .collect();
-        rows.push(group_row(vm, parent, &members));
-        if !collapsed.contains(parent) {
-            rows.extend(members.into_iter().map(|c| container_row(vm, c, true)));
-        }
-    }
-    rows.extend(
+    entries.extend(
         visible
             .iter()
             .map(|index| &containers[*index])
             .filter(|c| c.parent_name.is_none())
-            .map(|c| container_row(vm, c, false)),
+            .map(|c| (None, vec![c])),
     );
+    let table = &vm.containers_table;
+    for (_, members) in &mut entries {
+        table.sort_by(members, |c, column| container_value(c, column));
+    }
+    table.sort_by(&mut entries, |(parent, members), column| {
+        match (parent, column) {
+            (Some(name), 3) => (*name).clone(),
+            _ => container_value(members[0], column),
+        }
+    });
+    let mut rows = Vec::new();
+    for (parent, members) in entries {
+        match parent {
+            Some(parent) => {
+                rows.push(group_row(vm, parent, &members));
+                if !collapsed.contains(parent) {
+                    rows.extend(members.into_iter().map(|c| container_row(vm, c, true)));
+                }
+            }
+            None => rows.push(container_row(vm, members[0], false)),
+        }
+    }
     rows
 }
 
@@ -753,23 +828,15 @@ fn container_table(
             "Containers",
             theme.clone(),
             || {
-                let fixed = |label, width| Column {
-                    label,
-                    width: Width::Fixed(width),
-                };
-                let shared = |label, weight, min| Column {
-                    label,
-                    width: Width::Weight { weight, min },
-                };
                 vec![
-                    fixed("", 34.),
-                    fixed("", 24.),
-                    fixed("", 24.),
-                    shared("Name", 260., 120.),
-                    fixed("Container ID", 116.),
-                    shared("Port(s)", 200., 105.),
-                    shared("Image", 200., 100.),
-                    fixed("Actions", 76.),
+                    Column::fixed("", 34.),
+                    Column::fixed("", 24.),
+                    Column::fixed("", 24.),
+                    Column::shared("Name", 260., 120.),
+                    Column::fixed("Container ID", 116.),
+                    Column::shared("Port(s)", 200., 105.),
+                    Column::shared("Image", 200., 100.),
+                    Column::fixed("Actions", 76.).unsortable(),
                 ]
             },
             move || container_rows(&rows),
@@ -780,7 +847,9 @@ fn container_table(
                     "No Docker containers found."
                 }
             },
-        ),
+        )
+        .with_state(vm.containers_table.clone())
+        .hinted(),
     )?;
     Ok(())
 }
@@ -811,64 +880,67 @@ fn image_key(image: &DockerImage) -> StableId {
     ))
 }
 
-fn columns(columns: &[(&str, TableColumnWidth)]) -> Vec<TableColumn> {
-    columns
-        .iter()
-        .map(|&(header, width)| TableColumn::new(header, width).read_only().unsortable())
-        .collect()
-}
-
 fn image_table(
     ui: &mut ControlTreeBuilder,
     parent: &ViewScope,
     theme: &ThemeService,
     vm: &Rc<DockerViewModel>,
-    keep: &mut Subscriptions,
 ) -> Result<(), BindError> {
-    let current = vm.selected_image.get();
-    let selection = Signal::new(vm.dashboard.get().and_then(|d| {
-        d.images
-            .iter()
-            .find(|i| Some(&i.id) == current.as_ref())
-            .map(image_key)
-    }));
-    let model = vm.clone();
-    keep.push(Box::new(selection.subscribe(move |key| {
-        let image = model.dashboard.get().and_then(|d| {
-            d.images
-                .iter()
-                .find(|i| Some(image_key(i)) == key)
-                .map(|i| i.id.clone())
-        });
-        if let Some(id) = image {
-            model.selected_image.set(Some(id));
-        }
-    })));
     let rows = vm.clone();
-    let table = TableView::new(
+    let table = OpsTable::new(
         "Docker images",
-        columns(&[
-            ("Repository", TableColumnWidth::Star(150.)),
-            ("Tag", TableColumnWidth::Fixed(100.)),
-            ("Image ID", TableColumnWidth::Fixed(120.)),
-            ("Size", TableColumnWidth::Fixed(80.)),
-            ("Created", TableColumnWidth::Star(130.)),
-        ]),
+        theme.clone(),
+        || {
+            vec![
+                Column::shared("Repository", 150., 120.),
+                Column::fixed("Tag", 100.),
+                Column::fixed("Image ID", 120.),
+                Column::fixed("Size", 80.),
+                Column::shared("Created", 130., 100.),
+            ]
+        },
         move || {
-            filtered_images(&rows)
+            let mut images = filtered_images(&rows);
+            rows.images_table.sort_by(&mut images, |image, column| {
+                [
+                    &image.repository,
+                    &image.tag,
+                    &image.id,
+                    &image.size,
+                    &image.created,
+                ][column]
+                    .clone()
+            });
+            let selected = rows.selected_image.get();
+            images
                 .into_iter()
-                .map(|i| {
-                    let key = image_key(&i);
-                    let cells = [i.repository, i.tag, i.id, i.size, i.created];
-                    TableRow::new(key, cells.into_iter().map(TableCell::Text).collect())
+                .map(|image| {
+                    let key = image_key(&image);
+                    let model = rows.clone();
+                    let id = image.id.clone();
+                    Row {
+                        key,
+                        selected: selected.as_ref() == Some(&image.id),
+                        selectable: true,
+                        hint: Some("Show details"),
+                        cells: vec![
+                            Cell::Text(Text::new(image.repository)),
+                            Cell::Text(Text::new(image.tag)),
+                            Cell::Text(Text::new(image.id).mono()),
+                            Cell::Text(Text::new(image.size)),
+                            Cell::Text(Text::new(image.created).secondary()),
+                        ],
+                        click: Box::new(move |_| {
+                            model.selected_image.set(Some(id.clone()));
+                        }),
+                    }
                 })
                 .collect()
         },
-    )?
-    .with_theme(theme.clone())
-    .with_selection(selection, || true)
-    .with_empty_text("No Docker images found.");
-    ui.add(parent, table)?;
+        || "No Docker images found.",
+    )
+    .with_state(vm.images_table.clone());
+    ui.add(parent, table.hinted())?;
     Ok(())
 }
 
@@ -877,26 +949,21 @@ fn registry_table(
     parent: &ViewScope,
     theme: &ThemeService,
     vm: &Rc<DockerViewModel>,
-    keep: &mut Subscriptions,
 ) -> Result<(), BindError> {
-    let selection = Signal::new(vm.selected_registry.get().map(|name| id_of(&name)));
-    let model = vm.clone();
-    keep.push(Box::new(selection.subscribe(move |key| {
-        let images = model.registry_images.get();
-        if let Some(image) = images.iter().find(|i| Some(id_of(&i.repository)) == key) {
-            model.selected_registry.set(Some(image.repository.clone()));
-        }
-    })));
     let rows = vm.clone();
-    let table = TableView::new(
+    let table = OpsTable::new(
         "Registry images",
-        columns(&[
-            ("Repository", TableColumnWidth::Star(200.)),
-            ("Tags", TableColumnWidth::Star(260.)),
-        ]),
+        theme.clone(),
+        || {
+            vec![
+                Column::shared("Repository", 200., 120.),
+                Column::shared("Tags", 260., 120.),
+            ]
+        },
         move || {
             let filter = rows.registry_filter.value().trim().to_lowercase();
-            rows.registry_images
+            let mut images: Vec<(String, String)> = rows
+                .registry_images
                 .get()
                 .iter()
                 .filter(|i| {
@@ -904,22 +971,42 @@ fn registry_table(
                         || i.repository.to_lowercase().contains(&filter)
                         || i.tags.iter().any(|t| t.to_lowercase().contains(&filter))
                 })
-                .map(|i| {
-                    TableRow::new(
-                        id_of(&i.repository),
-                        vec![
-                            TableCell::Text(i.repository.clone()),
-                            TableCell::Text(i.tags.join(", ")),
+                .map(|i| (i.repository.clone(), i.tags.join(", ")))
+                .collect();
+            rows.registry_table
+                .sort_by(&mut images, |(repository, tags), column| {
+                    if column == 0 {
+                        repository.clone()
+                    } else {
+                        tags.clone()
+                    }
+                });
+            let selected = rows.selected_registry.get();
+            images
+                .into_iter()
+                .map(|(repository, tags)| {
+                    let model = rows.clone();
+                    let name = repository.clone();
+                    Row {
+                        key: id_of(&repository),
+                        selected: selected.as_ref() == Some(&repository),
+                        selectable: true,
+                        hint: Some("Show details"),
+                        cells: vec![
+                            Cell::Text(Text::new(repository)),
+                            Cell::Text(Text::new(tags)),
                         ],
-                    )
+                        click: Box::new(move |_| {
+                            model.selected_registry.set(Some(name.clone()));
+                        }),
+                    }
                 })
                 .collect()
         },
-    )?
-    .with_theme(theme.clone())
-    .with_selection(selection, || true)
-    .with_empty_text("No registry images loaded.");
-    ui.add(parent, table)?;
+        || "No registry images loaded.",
+    )
+    .with_state(vm.registry_table.clone());
+    ui.add(parent, table.hinted())?;
     Ok(())
 }
 
@@ -978,19 +1065,17 @@ fn logs(
         .secondary(),
     )?;
     let close = vm.clone();
-    ui.add(
-        &header,
-        Button::icon_only(
-            "Close logs",
-            bi("x-lg"),
-            Action::new(move || {
-                close.logs.set(None);
-            }),
-        )?
-        .with_icon_size(12.)
-        .with_appearance(ButtonAppearance::Subtle)
-        .with_theme(theme.clone(), None),
-    )?;
+    let close_button = Button::icon_only(
+        "Close logs",
+        bi("x-lg"),
+        Action::new(move || {
+            close.logs.set(None);
+        }),
+    )?
+    .with_icon_size(12.)
+    .with_appearance(ButtonAppearance::Subtle)
+    .with_theme(theme.clone(), None);
+    ui.add(&header, hint(theme, close_button, "Close logs"))?;
     ui.add(
         &panel,
         TerminalView::new("Container logs", &buffer)?
@@ -1049,28 +1134,23 @@ fn aside(
     theme: &ThemeService,
     vm: &Rc<DockerViewModel>,
 ) -> Result<(), BindError> {
-    let card = ui.container(
-        parent,
-        Panel::column("Selection", vec![Track::Px(48.), Track::Fill(1.)])
-            .padding(1.)
-            .card(theme),
-    )?;
-    let heading = ui.container(
-        &card,
-        Panel::column("Selection heading", vec![Track::Fill(1.)]).padding_each([12., 0., 12., 0.]),
-    )?;
     let tab = vm.clone();
-    ui.add(
-        &heading,
-        Label::new(theme, move || {
+    let card = side_pane(
+        ui,
+        parent,
+        theme,
+        &vm.app,
+        ASIDE_PANE,
+        Side::Right,
+        move || {
             match tab.tab.get() {
                 1 => "Image Details",
                 2 => "Registry Image Details",
                 _ => "Container Actions",
             }
             .into()
-        })
-        .strong(),
+        },
+        || true,
     )?;
     let width = ASIDE_WIDTH - 2.;
     let scroll = ops_common::scroll_area(ui, &card, theme, "Selection", width, ASIDE_HEIGHT)?;
@@ -1135,7 +1215,14 @@ fn aside(
             .live_row("Size", value(vm, selected_image, |i| i.size))
             .live_row("Created", value(vm, selected_image, |i| i.created)),
     )?;
-    ui.add(&image, remove_image_button(theme, vm)?)?;
+    ui.add(
+        &image,
+        hint(
+            theme,
+            remove_image_button(theme, vm)?,
+            "Delete this image from the Docker host",
+        ),
+    )?;
 
     let shown = vm.clone();
     let registry = ui.container(
@@ -1247,9 +1334,10 @@ fn container_details(
             !can.acting.get()
                 && selected_container(&can).is_some_and(|c| c.running == needs_running)
         });
+        let button = ops_common::button(theme, label, run)?.with_icon(bi(glyph));
         ui.add(
             panel,
-            ops_common::button(theme, label, run)?.with_icon(bi(glyph)),
+            hint(theme, button, format!("{label} this container")),
         )?;
     }
     let model = vm.clone();
@@ -1272,11 +1360,12 @@ fn container_details(
         });
     })
     .enabled_when(move || !idle.acting.get());
+    let remove_button = ops_common::button(theme, "Remove container", remove)?
+        .with_icon(bi("trash3"))
+        .with_appearance(ButtonAppearance::Critical);
     ui.add(
         panel,
-        ops_common::button(theme, "Remove container", remove)?
-            .with_icon(bi("trash3"))
-            .with_appearance(ButtonAppearance::Critical),
+        hint(theme, remove_button, "Delete this container and its data"),
     )?;
     Ok(())
 }

@@ -74,6 +74,24 @@ impl AppViewModel {
         self.settings().theme == "system"
     }
 
+    pub fn pane_collapsed(&self, pane: &str) -> bool {
+        self.settings().collapsed_panes.iter().any(|id| id == pane)
+    }
+
+    /// Collapses or expands the side pane `pane` and remembers it.
+    pub fn toggle_pane(&self, pane: &str) {
+        self.update_settings(|settings| {
+            let collapsed = &mut settings.collapsed_panes;
+            match collapsed.iter().position(|id| id == pane) {
+                Some(index) => {
+                    collapsed.remove(index);
+                }
+                None => collapsed.push(pane.to_owned()),
+            }
+        });
+        self.save_settings();
+    }
+
     /// Shows the screen `id` and remembers it.
     pub fn navigate(&self, id: &str) {
         self.menu.set(None);

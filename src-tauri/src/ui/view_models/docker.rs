@@ -1,4 +1,4 @@
-use super::AppViewModel;
+use super::{AppViewModel, TableState};
 use crate::{
     commands,
     models::{CommandError, DockerDashboard, DockerRegistryImage, DockerRegistryRequest},

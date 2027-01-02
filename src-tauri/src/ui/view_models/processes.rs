@@ -10,8 +10,10 @@ use crate::{
 use gaf::{view_model, Signal, Subscription};
 use std::{
     cell::{Cell, RefCell},
+    cmp::Ordering,
     collections::{HashMap, HashSet},
     rc::Rc,
+    slice,
 };
 
 const VIEW_OPTIONS_MENU: &str = "process-view-options";
@@ -39,6 +41,8 @@ pub struct ProcessesViewModel {
     pub collapsed: Signal<Shared<HashSet<String>>>,
     pub selected: Signal<Option<u32>>,
     pub details_closed: Signal<bool>,
+    /// The sorted column, as in `COLUMNS`, and whether it is descending.
+    pub sort: Signal<Option<(usize, bool)>>,
     #[init(Signal::new(ProcessesViewModel::COLUMNS.map(|column| column.1)))]
     pub widths: Signal<[f32; 11]>,
     resize_from: Cell<f32>,
@@ -120,6 +124,20 @@ impl ProcessesViewModel {
             members.push(row.clone());
         }
         groups.sort_by_key(|(kind, _)| *kind);
+        if let Some((column, descending)) = self.sort.get() {
+            let order = |a: &[ProcessRow], b: &[ProcessRow]| {
+                let order = sort_value(a, column).compare(&sort_value(b, column));
+                if descending {
+                    order.reverse()
+                } else {
+                    order
+                }
+            };
+            for (_, members) in &mut groups {
+                members.sort_by(|a, b| order(slice::from_ref(a), slice::from_ref(b)));
+            }
+            groups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| order(&a.1, &b.1)));
+        }
         self.counts.set(counts);
         self.groups.set(Shared::new(groups));
     }
@@ -261,6 +279,35 @@ impl ProcessesViewModel {
                 Err(error) => app.fail(error),
             }
         });
+    }
+}
+
+/// What a group of processes, as shown in `column`, sorts by.
+#[derive(PartialEq, PartialOrd)]
+enum SortValue {
+    Number(f64),
+    Text(String),
+}
+
+impl SortValue {
+    fn compare(&self, other: &Self) -> Ordering {
+        self.partial_cmp(other).unwrap_or(Ordering::Equal)
+    }
+}
+
+fn sort_value(rows: &[ProcessRow], column: usize) -> SortValue {
+    let sum = |value: fn(&ProcessRow) -> f64| SortValue::Number(rows.iter().map(value).sum());
+    let first = &rows[0].info;
+    match column {
+        1 => SortValue::Text(first.name.to_lowercase()),
+        2 => SortValue::Number(ProcessesViewModel::category(first) as f64),
+        3 => sum(|row| f64::from(row.metrics.cpu_percent)),
+        4 => sum(|row| f64::from(row.metrics.gpu_percent)),
+        5 => sum(|row| row.metrics.memory_bytes as f64),
+        6 => sum(|row| (row.metrics.disk_read_bytes + row.metrics.disk_written_bytes) as f64),
+        8 => SortValue::Number(f64::from(first.pid)),
+        9 => SortValue::Text(first.user.to_lowercase()),
+        _ => SortValue::Number(0.),
     }
 }
 

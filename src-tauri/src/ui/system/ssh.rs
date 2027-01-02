@@ -2,8 +2,10 @@
 //! generation beside the selected key's details.
 
 use super::{
+    hint::{hint, hint_items, table_hint},
     layout::{Panel, Track},
     ops_common::{self, id_of},
+    side_pane::{self, side_pane, Side},
     widgets::{bi, fit, Action, Ink, Keep, Label},
 };
 use crate::ui::{platform, view_models::SshViewModel, views::common::locale_time};
@@ -23,6 +25,7 @@ const COLUMNS: [(&str, TableColumnWidth); 5] = [
     ("Status", TableColumnWidth::Fixed(88.)),
 ];
 const ASIDE_WIDTH: f32 = 360.;
+const ASIDE_PANE: &str = "ssh";
 const ASIDE_HEIGHT: f32 = 610.;
 const DETAILS_HEIGHT: f32 = 278.;
 
@@ -50,9 +53,16 @@ impl View<SshViewModel> for SshPage {
         )?;
         stats(ui, &page, &theme, &vm)?;
         ops_common::notices(ui, &page, &theme, &vm.error, Some(&vm.app.message))?;
+        let pane = vm.app.clone();
         let body = ui.container(
             &page,
-            Panel::row("Keys", vec![Track::Fill(1.), Track::Px(ASIDE_WIDTH)]).gap(12.),
+            Panel::adaptive_row("Keys", move |_| {
+                vec![
+                    Track::Fill(1.),
+                    Track::Px(side_pane::width(&pane, ASIDE_PANE, ASIDE_WIDTH)),
+                ]
+            })
+            .gap(12.),
         )?;
         table_card(ui, &body, &theme, &vm)?;
         aside(ui, &body, &theme, &vm)?;
@@ -144,15 +154,13 @@ fn table_card(
     )?;
     let load = vm.clone();
     let idle = vm.clone();
-    ui.add(
-        &toolbar,
-        ops_common::button(
-            theme,
-            "Refresh",
-            Action::new(move || load.load()).enabled_when(move || !idle.loading.get()),
-        )?
-        .with_icon(bi("arrow-clockwise")),
-    )?;
+    let reload = ops_common::button(
+        theme,
+        "Refresh",
+        Action::new(move || load.load()).enabled_when(move || !idle.loading.get()),
+    )?
+    .with_icon(bi("arrow-clockwise"));
+    ui.add(&toolbar, hint(theme, reload, "Reload SSH keys"))?;
 
     let holder = ui.container(&card, Panel::column("Keys", vec![Track::Fill(1.)]))?;
     let waiting = |vm: &SshViewModel| vm.loading.get() && vm.grid.rows.get().is_empty();
@@ -248,7 +256,7 @@ fn key_table(
             },
         );
     }
-    ui.add(parent, table)?;
+    ui.add(parent, hint_items(theme, table, table_hint))?;
     Ok(vec![Box::new(from_table), Box::new(from_model)])
 }
 
@@ -258,11 +266,15 @@ fn aside(
     theme: &ThemeService,
     vm: &Rc<SshViewModel>,
 ) -> Result<(), BindError> {
-    let card = ui.container(
+    let card = side_pane(
+        ui,
         parent,
-        Panel::column("Key tools", vec![Track::Fill(1.)])
-            .padding(1.)
-            .card(theme),
+        theme,
+        &vm.app,
+        ASIDE_PANE,
+        Side::Right,
+        || "Key tools".into(),
+        || true,
     )?;
     let width = ASIDE_WIDTH - 2.;
     let scroll = ops_common::scroll_area(ui, &card, theme, "Key tools", width, ASIDE_HEIGHT)?;
@@ -289,10 +301,8 @@ fn aside(
         ops_common::text_box(theme, "File name", &vm.file_name, "").with_header("File name"),
     )?;
     let (key_type, keep) = ops_common::choice(theme, "Key type", &KEY_TYPES, &vm.key_type)?;
-    ui.add(
-        &form,
-        key_type.with_header("Key type").with_width(width - 24.),
-    )?;
+    let key_type = key_type.with_header("Key type").with_width(width - 24.);
+    ui.add(&form, hint(theme, key_type, "Choose the key algorithm"))?;
     ui.add(
         &form,
         ops_common::text_box(theme, "Comment", &vm.comment, "").with_header("Comment"),
@@ -303,15 +313,16 @@ fn aside(
     )?;
     let generate = vm.clone();
     let idle = vm.clone();
+    let create = ops_common::button(
+        theme,
+        "Generate key",
+        Action::new(move || generate.generate()).enabled_when(move || !idle.generating.get()),
+    )?
+    .with_icon(bi("plus-lg"))
+    .with_appearance(ButtonAppearance::Accent);
     ui.add(
         &commands,
-        ops_common::button(
-            theme,
-            "Generate key",
-            Action::new(move || generate.generate()).enabled_when(move || !idle.generating.get()),
-        )?
-        .with_icon(bi("plus-lg"))
-        .with_appearance(ButtonAppearance::Accent),
+        hint(theme, create, "Create a new key pair in your .ssh folder"),
     )?;
     ui.add(
         &commands,
@@ -403,33 +414,35 @@ fn details(
             ),
     )?;
     let copy = vm.clone();
+    let copy_button = ops_common::button(
+        theme,
+        "Copy public key",
+        Action::new(move || {
+            if let Some(key) = copy.selected_key() {
+                copy.copy_public_key(&key.public_key);
+            }
+        }),
+    )?
+    .with_icon(bi("copy"));
     ui.add(
         &panel,
-        ops_common::button(
-            theme,
-            "Copy public key",
-            Action::new(move || {
-                if let Some(key) = copy.selected_key() {
-                    copy.copy_public_key(&key.public_key);
-                }
-            }),
-        )?
-        .with_icon(bi("copy")),
+        hint(theme, copy_button, "Copy the public key to the clipboard"),
     )?;
     let located = vm.clone();
+    let open_button = ops_common::button(
+        theme,
+        "Open key location",
+        Action::new(move || {
+            if let Some(key) = located.selected_key() {
+                let location = key.private_key_path.unwrap_or(key.public_key_path);
+                platform::reveal_path(Path::new(&location));
+            }
+        }),
+    )?
+    .with_icon(bi("folder2-open"));
     ui.add(
         &panel,
-        ops_common::button(
-            theme,
-            "Open key location",
-            Action::new(move || {
-                if let Some(key) = located.selected_key() {
-                    let location = key.private_key_path.unwrap_or(key.public_key_path);
-                    platform::reveal_path(Path::new(&location));
-                }
-            }),
-        )?
-        .with_icon(bi("folder2-open")),
+        hint(theme, open_button, "Show the key file in its folder"),
     )?;
     Ok(())
 }

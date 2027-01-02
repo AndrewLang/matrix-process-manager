@@ -2,9 +2,12 @@
 //! selected one's charts, readings and adapters.
 
 use super::{
-    dashboard::{card, consumer_list, history_chart, scroller, Block, Tiles},
+    consumers::consumer_table,
+    dashboard::{card, history_chart, scroller, Block, Tiles},
+    hint::{hint, hint_items},
     layout::{Panel, Track},
     processes::metric_color,
+    side_pane::{self, side_pane, Side},
     widgets::{bi, draw, fit, Keep, Label},
 };
 use crate::{
@@ -21,6 +24,7 @@ use gaf::{
 use std::{any::Any, cell::RefCell, collections::BTreeSet, rc::Rc};
 
 const CPU: usize = 0;
+const LIST_PANE: &str = "performance";
 const GPU: usize = 1;
 const MEMORY: usize = 2;
 const DISK: usize = 3;
@@ -47,23 +51,39 @@ impl View<PerformanceViewModel> for PerformancePage {
         let ui = view.tree_builder();
         let mut keep: Kept = Vec::new();
 
+        let pane = vm.app.clone();
         let page = ui.container(
             &scope,
-            Panel::adaptive_row("Performance", |width| {
+            Panel::adaptive_row("Performance", move |width| {
                 let list = if width < 900. { 192. } else { 232. };
+                let list = side_pane::width(&pane, LIST_PANE, list);
                 vec![Track::Px(list), Track::Fill(1.), Track::Px(0.)]
             })
             .gap(12.)
             .padding_each([24., 0., 24., 16.]),
         )?;
 
-        let list = ui.container(
+        let list = side_pane(
+            ui,
             &page,
-            Panel::column("Resources", vec![Track::Fill(1.)])
-                .padding_each([1., 4., 1., 4.])
-                .card(&theme),
+            &theme,
+            &vm.app,
+            LIST_PANE,
+            Side::Left,
+            || "Resources".into(),
+            || true,
         )?;
-        ui.add(&list, resource_list(&theme, &vm, &mut keep)?)?;
+        let list = ui.container(
+            &list,
+            Panel::column("Resources", vec![Track::Fill(1.)]).padding_each([1., 4., 1., 4.]),
+        )?;
+        let resources = resource_list(&theme, &vm, &mut keep)?;
+        ui.add(
+            &list,
+            hint_items(&theme, resources, |item| {
+                Some(format!("Show {} details", item.name()))
+            }),
+        )?;
 
         let content = scroller(ui, &page, &theme, "Resource details")?;
         loading(ui, &content, &theme, &vm)?;
@@ -79,10 +99,15 @@ impl View<PerformanceViewModel> for PerformancePage {
             Label::fixed(&theme, "Top Resource Consumers").strong(),
         )?;
         let source = vm.clone();
-        let (consumers, subscription) =
-            consumer_list(&theme, &vm.monitor, move || source.top_consumers(), false)?;
-        keep.push(subscription);
-        ui.add(&top, consumers)?;
+        consumer_table(
+            ui,
+            &top,
+            &theme,
+            &vm.monitor,
+            vm.consumers.clone(),
+            move || source.top_consumers(),
+            false,
+        )?;
 
         ui.add(&page, Keep(keep))?;
         Ok(())
@@ -879,33 +904,34 @@ fn gpu(
         keep,
     );
     let source = vm.clone();
+    let adapters = ListViewBase::from_source("GPU adapters", move || {
+        let Some(snapshot) = source.monitor.snapshot() else {
+            return Rc::from([]);
+        };
+        snapshot
+            .gpu_adapters
+            .iter()
+            .map(|adapter| {
+                let value = percent(adapter.utilization_percent);
+                let content = GpuTab {
+                    name: adapter.name.clone(),
+                    value: value.clone(),
+                };
+                ListViewEntry::new(
+                    key(adapter.adapter_index),
+                    format!("{} {value}", adapter.name),
+                    content,
+                )
+            })
+            .collect()
+    })?
+    .with_layout(ItemsLayout::HorizontalStack { spacing: 4. })
+    .with_container(ItemContainerStyle::GridItem)
+    .with_selection(selected)
+    .with_theme(theme.clone());
     ui.add(
         &body,
-        ListViewBase::from_source("GPU adapters", move || {
-            let Some(snapshot) = source.monitor.snapshot() else {
-                return Rc::from([]);
-            };
-            snapshot
-                .gpu_adapters
-                .iter()
-                .map(|adapter| {
-                    let value = percent(adapter.utilization_percent);
-                    let content = GpuTab {
-                        name: adapter.name.clone(),
-                        value: value.clone(),
-                    };
-                    ListViewEntry::new(
-                        key(adapter.adapter_index),
-                        format!("{} {value}", adapter.name),
-                        content,
-                    )
-                })
-                .collect()
-        })?
-        .with_layout(ItemsLayout::HorizontalStack { spacing: 4. })
-        .with_container(ItemContainerStyle::GridItem)
-        .with_selection(selected)
-        .with_theme(theme.clone()),
+        hint_items(theme, adapters, |_| Some("Show this GPU".into())),
     )?;
     let name = vm.clone();
     let block = ui.container(&body, Block::fixed("Adapter", 20.))?;
@@ -1221,13 +1247,14 @@ fn adapter_grid(
             grid_height(adapter_columns, 8., AdapterCard::height(rows), count, width)
         }),
     )?;
+    let cards = ListViewBase::from_source(name, move || entries.borrow().clone())?
+        .with_layout(grid(adapter_columns, 8.))
+        .with_container(ItemContainerStyle::GridItem)
+        .with_selection(selected)
+        .with_theme(theme.clone());
     ui.add(
         &block,
-        ListViewBase::from_source(name, move || entries.borrow().clone())?
-            .with_layout(grid(adapter_columns, 8.))
-            .with_container(ItemContainerStyle::GridItem)
-            .with_selection(selected)
-            .with_theme(theme.clone()),
+        hint_items(theme, cards, |_| Some("Show in the chart".into())),
     )?;
     Ok(())
 }
@@ -1344,18 +1371,19 @@ fn disk(
     keep.push(Box::new(vm.sort_by_label.subscribe(move |by_label| {
         follow.set(order(by_label));
     })));
+    let order_box = ComboBox::new(
+        "Sort disks",
+        vec![
+            (BY_LABEL, "Sort by label".into()),
+            (BY_INDEX, "Sort by index".into()),
+        ],
+        sort,
+    )?
+    .with_width(150.)
+    .with_theme(theme.clone());
     ui.add(
         &header,
-        ComboBox::new(
-            "Sort disks",
-            vec![
-                (BY_LABEL, "Sort by label".into()),
-                (BY_INDEX, "Sort by index".into()),
-            ],
-            sort,
-        )?
-        .with_width(150.)
-        .with_theme(theme.clone()),
+        hint(theme, order_box, "Choose how disks are ordered"),
     )?;
 
     let none = vm.clone();

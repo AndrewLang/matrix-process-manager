@@ -2,6 +2,7 @@
 //! selected device's details.
 
 use super::{
+    hint::hint,
     scan::{action_button, details_card, fitted, scanned_at, Filter, ScanPage, ScanTable, Stat},
     widgets::Action,
 };
@@ -144,6 +145,8 @@ impl View<NetworkViewModel> for NetworkPage {
             }],
             refresh: Rc::new(move || refresh.load()),
             table,
+            app: vm.app.clone(),
+            pane: "network",
         }
         .build(ui, &scope, &theme)?;
 
@@ -152,6 +155,8 @@ impl View<NetworkViewModel> for NetworkPage {
             ui,
             &body,
             &theme,
+            &vm.app,
+            "network",
             "hdd-network",
             "Select a device.",
             move || shown.selected_device().is_some(),
@@ -201,18 +206,19 @@ impl View<NetworkViewModel> for NetworkPage {
         )?;
 
         let copy = vm.clone();
+        let copy_button = action_button(
+            &theme,
+            "Copy IP address",
+            "copy",
+            Action::new(move || {
+                if let Some(device) = copy.selected_device() {
+                    copy.copy_address(&device.ip_address);
+                }
+            }),
+        )?;
         ui.add(
             &content,
-            action_button(
-                &theme,
-                "Copy IP address",
-                "copy",
-                Action::new(move || {
-                    if let Some(device) = copy.selected_device() {
-                        copy.copy_address(&device.ip_address);
-                    }
-                }),
-            )?,
+            hint(&theme, copy_button, "Copy the IP address to the clipboard"),
         )?;
         Ok(())
     }

@@ -35,6 +35,61 @@ pub struct History {
     pub adapters: VecDeque<Rc<AdapterSample>>,
 }
 
+/// The space left on the drive the OS is installed on, for the status bar.
+#[derive(Clone, PartialEq)]
+pub struct SystemDrive {
+    pub name: String,
+    pub free_bytes: u64,
+    pub total_bytes: u64,
+}
+
+impl SystemDrive {
+    pub fn summary(&self) -> String {
+        format!("{} {} free", self.name, fmt::bytes_compact(self.free_bytes))
+    }
+
+    /// Less than 10% free.
+    pub fn low(&self) -> bool {
+        self.free_bytes < self.total_bytes / 10
+    }
+
+    #[cfg(windows)]
+    fn read() -> Option<Self> {
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+        let name = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        let root: Vec<u16> = format!("{name}\\").encode_utf16().chain(Some(0)).collect();
+        let (mut free_bytes, mut total_bytes) = (0, 0);
+        let read = unsafe {
+            GetDiskFreeSpaceExW(
+                root.as_ptr(),
+                &mut free_bytes,
+                &mut total_bytes,
+                std::ptr::null_mut(),
+            )
+        };
+        (read != 0).then_some(Self {
+            name,
+            free_bytes,
+            total_bytes,
+        })
+    }
+
+    #[cfg(not(windows))]
+    fn read() -> Option<Self> {
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let root = disks
+            .list()
+            .iter()
+            .find(|disk| disk.mount_point() == std::path::Path::new("/"))?;
+        Some(Self {
+            name: "Disk".into(),
+            free_bytes: root.available_space(),
+            total_bytes: root.total_space(),
+        })
+    }
+}
+
 #[view_model]
 pub struct MonitorViewModel {
     #[inject]
@@ -45,6 +100,7 @@ pub struct MonitorViewModel {
     pub history: Signal<Shared<History>>,
     /// Decoded application icons by their data URL.
     pub icons: Signal<Shared<HashMap<String, RasterImage>>>,
+    pub system_drive: Signal<Option<SystemDrive>>,
 }
 
 #[view_model]
@@ -53,7 +109,13 @@ impl MonitorViewModel {
     async fn monitor(&self) {
         loop {
             let backend = self.backend.clone();
-            match background(move || commands::get_process_snapshot(&backend)).await {
+            let (snapshot, drive) = background(move || {
+                let snapshot = commands::get_process_snapshot(&backend);
+                (snapshot, SystemDrive::read())
+            })
+            .await;
+            self.system_drive.set(drive);
+            match snapshot {
                 Ok(snapshot) => self.apply(snapshot),
                 Err(error) => self.app.fail(error),
             }
@@ -135,6 +197,10 @@ impl MonitorViewModel {
 
     pub fn snapshot(&self) -> Option<Shared<ProcessSnapshot>> {
         self.snapshot.get()
+    }
+
+    pub fn system_drive(&self) -> Option<SystemDrive> {
+        self.system_drive.get()
     }
 
     pub fn icon(&self, url: &str) -> Option<RasterImage> {

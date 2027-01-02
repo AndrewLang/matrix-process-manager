@@ -39,6 +39,7 @@ pub struct Label {
     size: f32,
     style: TextStyle,
     ink: Ink,
+    error: Option<Box<dyn Fn() -> bool>>,
     right: bool,
     current: RefCell<String>,
     bounds: Rect,
@@ -52,6 +53,7 @@ impl Label {
             size: 14.,
             style: TextStyle::BODY,
             ink: Ink::Primary,
+            error: None,
             right: false,
             current: RefCell::default(),
             bounds: Rect::default(),
@@ -75,6 +77,12 @@ impl Label {
 
     pub fn ink(mut self, ink: Ink) -> Self {
         self.ink = ink;
+        self
+    }
+
+    /// Draws the text in the error color while `error` returns true.
+    pub fn error_when(mut self, error: impl Fn() -> bool + 'static) -> Self {
+        self.error = Some(Box::new(error));
         self
     }
 
@@ -122,7 +130,11 @@ impl Control for Label {
             &shown,
             self.size,
             self.style,
-            self.ink.color(&palette),
+            if self.error.as_ref().is_some_and(|error| error()) {
+                Ink::Error.color(&palette)
+            } else {
+                self.ink.color(&palette)
+            },
         )?;
         drop(shown);
         *self.current.borrow_mut() = text;

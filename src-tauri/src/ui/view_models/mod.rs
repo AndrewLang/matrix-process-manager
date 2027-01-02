@@ -34,4 +34,4 @@ pub use ssh::SshViewModel;
 pub use startup::StartupViewModel;
 pub use storage::StorageViewModel;
 pub use system::SystemViewModel;
-pub use table_state::TableState;
+pub use table_state::{next_sort, TableState};

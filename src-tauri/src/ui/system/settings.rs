@@ -2,6 +2,7 @@
 //! on Save.
 
 use super::{
+    hint::{hint, hint_items, hint_live},
     layout::{Panel, Track},
     widgets::{bi, draw, fit, glyph, Action, Keep, Label},
 };
@@ -208,12 +209,11 @@ impl Cards<'_> {
         selected: Signal<Option<StableId>>,
     ) -> Result<(), BindError> {
         let card = self.card(icon, title, description)?;
-        self.ui.add(
-            &card,
-            ComboBox::new(title, options(choices), selected)?
-                .with_width(180.)
-                .with_theme(self.theme.clone()),
-        )?;
+        let combo = ComboBox::new(title, options(choices), selected)?
+            .with_width(180.)
+            .with_theme(self.theme.clone());
+        let tip = format!("Change {}", title.to_lowercase());
+        self.ui.add(&card, hint(&self.theme, combo, tip))?;
         Ok(())
     }
 
@@ -225,11 +225,15 @@ impl Cards<'_> {
         value: Signal<bool>,
     ) -> Result<(), BindError> {
         let card = self.card(icon, title, description)?;
+        let on = value.clone();
+        let toggle = ToggleControl::toggle_switch(title, value)?
+            .with_hidden_label()
+            .with_theme(self.theme.clone());
         self.ui.add(
             &card,
-            ToggleControl::toggle_switch(title, value)?
-                .with_hidden_label()
-                .with_theme(self.theme.clone()),
+            hint_live(&self.theme, toggle, move || {
+                if on.get() { "Turn off" } else { "Turn on" }.into()
+            }),
         )?;
         Ok(())
     }
@@ -263,13 +267,14 @@ impl Cards<'_> {
         input: Rc<NumberInput>,
     ) -> Result<(), BindError> {
         let card = self.card(icon, title, description)?;
+        let number = NumberBox::new(title, input)?
+            .with_spin_placement(NumberBoxSpinPlacement::Inline)
+            .with_invalid_input_overwritten()
+            .with_width(180.)
+            .with_theme(self.theme.clone());
         self.ui.add(
             &card,
-            NumberBox::new(title, input)?
-                .with_spin_placement(NumberBoxSpinPlacement::Inline)
-                .with_invalid_input_overwritten()
-                .with_width(180.)
-                .with_theme(self.theme.clone()),
+            hint_items(&self.theme, number, |item| Some(item.name().into())),
         )?;
         Ok(())
     }
@@ -488,11 +493,14 @@ fn indexing(cards: &mut Cards<'_>, draft: &mut Draft) -> Result<(), BindError> {
         "Indexing schedule",
         "How command knowledge is refreshed.",
     )?;
+    let schedules = RadioButtons::new("Indexing schedule", options(SCHEDULES), schedule)?
+        .with_row_spacing(0.)
+        .with_theme(cards.theme.clone());
     cards.ui.add(
         &card,
-        RadioButtons::new("Indexing schedule", options(SCHEDULES), schedule)?
-            .with_row_spacing(0.)
-            .with_theme(cards.theme.clone()),
+        hint_items(&cards.theme, schedules, |_| {
+            Some("Use this schedule".into())
+        }),
     )?;
     cards.section("Storage")?;
     let sqlite = draft.vm.sqlite.clone();
@@ -536,10 +544,11 @@ fn about(cards: &mut Cards<'_>) -> Result<(), BindError> {
     cards.value("Product", "Prism")?;
     cards.value("Version", env!("CARGO_PKG_VERSION"))?;
     let card = cards.card("globe", "Website", "")?;
+    let link = Hyperlink::new(WEBSITE, Action::new(|| platform::open_url(WEBSITE)))?
+        .with_theme(cards.theme.clone());
     cards.ui.add(
         &card,
-        Hyperlink::new(WEBSITE, Action::new(|| platform::open_url(WEBSITE)))?
-            .with_theme(cards.theme.clone()),
+        hint(&cards.theme, link, "Open the website in your browser"),
     )?;
     Ok(())
 }
@@ -595,24 +604,25 @@ fn footer(
         .padding_each([24., 16., 24., 16.]),
     )?;
     let reset = vm.clone();
+    let reset_button = Button::new("Reset to defaults", Action::new(move || reset.reset()))?
+        .with_icon(bi("arrow-clockwise"))
+        .with_theme(theme.clone(), None);
     ui.add(
         &row,
-        Button::new("Reset to defaults", Action::new(move || reset.reset()))?
-            .with_icon(bi("arrow-clockwise"))
-            .with_theme(theme.clone(), None),
+        hint(theme, reset_button, "Restore the default settings"),
     )?;
     ui.add(&row, Panel::row("Spacer", vec![]))?;
     let cancel = vm.clone();
-    ui.add(
-        &row,
-        Button::new("Cancel", Action::new(move || cancel.open()))?.with_theme(theme.clone(), None),
-    )?;
+    let cancel_button =
+        Button::new("Cancel", Action::new(move || cancel.open()))?.with_theme(theme.clone(), None);
+    ui.add(&row, hint(theme, cancel_button, "Discard your changes"))?;
     let save = vm.clone();
+    let save_button = Button::new("Save", Action::new(move || save.save()))?
+        .with_appearance(ButtonAppearance::Accent)
+        .with_theme(theme.clone(), None);
     ui.add(
         &row,
-        Button::new("Save", Action::new(move || save.save()))?
-            .with_appearance(ButtonAppearance::Accent)
-            .with_theme(theme.clone(), None),
+        hint(theme, save_button, "Apply and save the settings"),
     )?;
     Ok(())
 }

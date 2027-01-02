@@ -36,7 +36,8 @@ The dashboard shows:
 
 ## Manage Containers
 
-1. Locate the container in the list.
+1. Locate the container in the list. Use **Expand all** or **Collapse all** to
+   show or hide the containers of every Compose project.
 2. Choose an action: **Start**, **Stop**, **Restart**, or **Remove**.
 3. The list refreshes to reflect the new state.
 

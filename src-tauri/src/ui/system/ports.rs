@@ -2,6 +2,7 @@
 //! the selected endpoint.
 
 use super::{
+    hint::hint,
     scan::{action_button, details_card, fitted, scanned_at, Filter, ScanPage, ScanTable, Stat},
     widgets::Action,
 };
@@ -137,6 +138,8 @@ impl View<PortsViewModel> for PortsPage {
             ],
             refresh: Rc::new(move || refresh.load()),
             table,
+            app: vm.app.clone(),
+            pane: "ports",
         }
         .build(ui, &scope, &theme)?;
 
@@ -145,6 +148,8 @@ impl View<PortsViewModel> for PortsPage {
             ui,
             &body,
             &theme,
+            &vm.app,
+            "ports",
             "ethernet",
             "Select a port.",
             move || shown.selected_port().is_some(),
@@ -188,81 +193,85 @@ impl View<PortsViewModel> for PortsPage {
         )?;
 
         let copy = vm.clone();
+        let copy_button = action_button(
+            &theme,
+            "Copy endpoint",
+            "copy",
+            Action::new(move || {
+                if let Some(port) = copy.selected_port() {
+                    copy.copy_endpoint(&port);
+                }
+            }),
+        )?;
         ui.add(
             &content,
-            action_button(
-                &theme,
-                "Copy endpoint",
-                "copy",
-                Action::new(move || {
-                    if let Some(port) = copy.selected_port() {
-                        copy.copy_endpoint(&port);
-                    }
-                }),
-            )?,
+            hint(&theme, copy_button, "Copy address:port to the clipboard"),
         )?;
         let open = vm.clone();
         let tcp = vm.clone();
+        let browse = action_button(
+            &theme,
+            "Open localhost URL",
+            "box-arrow-up-right",
+            Action::new(move || {
+                if let Some(port) = open.selected_port() {
+                    platform::open_url(&format!("http://localhost:{}", port.local_port));
+                }
+            })
+            .enabled_when(move || {
+                tcp.selected_port()
+                    .is_some_and(|port| port.protocol == "TCP")
+            }),
+        )?;
         ui.add(
             &content,
-            action_button(
-                &theme,
-                "Open localhost URL",
-                "box-arrow-up-right",
-                Action::new(move || {
-                    if let Some(port) = open.selected_port() {
-                        platform::open_url(&format!("http://localhost:{}", port.local_port));
-                    }
-                })
-                .enabled_when(move || {
-                    tcp.selected_port()
-                        .is_some_and(|port| port.protocol == "TCP")
-                }),
-            )?,
+            hint(&theme, browse, "Open this TCP port in the browser"),
         )?;
         let reveal = vm.clone();
         let located = vm.clone();
+        let locate = action_button(
+            &theme,
+            "Open app location",
+            "folder2-open",
+            Action::new(move || {
+                if let Some(path) = reveal.selected_port().and_then(|port| port.process_path) {
+                    platform::reveal_path(Path::new(&path));
+                }
+            })
+            .enabled_when(move || {
+                located
+                    .selected_port()
+                    .is_some_and(|port| port.process_path.is_some())
+            }),
+        )?;
         ui.add(
             &content,
-            action_button(
-                &theme,
-                "Open app location",
-                "folder2-open",
-                Action::new(move || {
-                    if let Some(path) = reveal.selected_port().and_then(|port| port.process_path) {
-                        platform::reveal_path(Path::new(&path));
-                    }
-                })
-                .enabled_when(move || {
-                    located
-                        .selected_port()
-                        .is_some_and(|port| port.process_path.is_some())
-                }),
-            )?,
+            hint(&theme, locate, "Show the program file in its folder"),
         )?;
         let end = vm.clone();
         let can_end = vm.clone();
+        let kill = action_button(
+            &theme,
+            "End process",
+            "x-lg",
+            Action::new(move || {
+                if let Some(port) = end.selected_port() {
+                    if let Some(pid) = port.pid {
+                        end.end_process(pid, port.process_name);
+                    }
+                }
+            })
+            .enabled_when(move || {
+                !can_end.loading.get()
+                    && can_end
+                        .selected_port()
+                        .is_some_and(|port| port.pid.is_some())
+            }),
+        )?
+        .with_tone(Tone::Danger);
         ui.add(
             &content,
-            action_button(
-                &theme,
-                "End process",
-                "x-lg",
-                Action::new(move || {
-                    if let Some(port) = end.selected_port() {
-                        if let Some(pid) = port.pid {
-                            end.end_process(pid, port.process_name);
-                        }
-                    }
-                })
-                .enabled_when(move || {
-                    !can_end.loading.get()
-                        && can_end
-                            .selected_port()
-                            .is_some_and(|port| port.pid.is_some())
-                }),
-            )?
-            .with_tone(Tone::Danger),
+            hint(&theme, kill, "End the process using this port"),
         )?;
         Ok(())
     }

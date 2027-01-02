@@ -1,4 +1,4 @@
-use super::{AdapterSample, AppViewModel, MonitorViewModel};
+use super::{AdapterSample, AppViewModel, MonitorViewModel, TableState};
 use crate::models::{DiskDriveUsage, ProcessRow};
 use gaf::{view_model, Signal};
 use std::{cmp::Ordering, rc::Rc};
@@ -14,6 +14,8 @@ pub struct PerformanceViewModel {
     pub network_adapter: Signal<usize>,
     pub disk_index: Signal<usize>,
     pub sort_by_label: Signal<bool>,
+    /// Column widths and sort of the System theme's top consumers.
+    pub consumers: Rc<TableState>,
 }
 
 impl PerformanceViewModel {

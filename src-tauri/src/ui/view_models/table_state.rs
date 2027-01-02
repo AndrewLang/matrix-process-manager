@@ -14,11 +14,7 @@ pub struct TableState {
 impl TableState {
     /// Cycles `column` through ascending, descending and unsorted.
     pub fn toggle_sort(&self, column: usize) {
-        self.sort.set(match self.sort.get() {
-            Some((current, false)) if current == column => Some((column, true)),
-            Some((current, true)) if current == column => None,
-            _ => Some((column, false)),
-        });
+        self.sort.set(next_sort(self.sort.get(), column));
     }
 
     /// Sorts `items` by the sorted column's values, keeping their order when
@@ -35,6 +31,16 @@ impl TableState {
                 order
             }
         });
+    }
+}
+
+/// The sort after clicking `column`'s header: ascending, descending, then
+/// unsorted.
+pub fn next_sort(sort: Option<(usize, bool)>, column: usize) -> Option<(usize, bool)> {
+    match sort {
+        Some((current, false)) if current == column => Some((column, true)),
+        Some((current, true)) if current == column => None,
+        _ => Some((column, false)),
     }
 }
 

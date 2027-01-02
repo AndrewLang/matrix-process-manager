@@ -1,11 +1,14 @@
 //! The System theme's Storage page: volume usage, cleanup candidates and usage
-//! insights as cards or a table, the volumes pane and the cleaning overlay.
+//! insights as cards or tables, the volumes pane and the cleaning overlay.
 //!
-//! `TableView` has no check box or button cells, so both layouts are rows of
-//! GAF controls under an `ItemsControl`.
+//! The cards are rows of GAF controls under an `ItemsControl`.
 
 use super::{
+    hint::{hint, hint_items, hint_live, Hint},
     layout::{Panel, Track},
+    ops_common::id_of,
+    ops_table::{self, ActionButton, Cell, Column, Hit, OpsTable, Row, Text},
+    side_pane::{self, side_pane, Side},
     widgets::{bi, Action, Ink, Keep, Label},
 };
 use crate::{
@@ -17,9 +20,9 @@ use gaf::{
     ControlTreeBuilder, CornerRadii, DataContext, EmptyState, EventPhase, FluentPalette, GafError,
     InfoBar, InfoBarSeverity, InputEvent, PanelChild, PanelLayout, Point, ProgressBar,
     PropertyReader, RangeValue, Rect, Reflect, RenderContext, ScrollView, SelectorBar,
-    SelectorBarItem, SemanticAction, SemanticRole, Signal, Size, Spinner, StableId, StackAlignment,
-    StackPanel, ThemeService, ToggleControl, ToggleState, Tone, TypedViewModel, View, ViewBuilder,
-    ViewModelRef, ViewScope,
+    SelectorBarItem, SemanticAction, SemanticItem, SemanticRole, Signal, Size, Spinner, StableId,
+    StackAlignment, StackPanel, ThemeService, ToggleControl, ToggleState, Tone, TypedViewModel,
+    View, ViewBuilder, ViewModelRef, ViewScope,
 };
 use std::{cell::RefCell, collections::BTreeMap, mem, num::NonZeroU32, path::Path, rc::Rc};
 
@@ -27,9 +30,8 @@ const OPEN_GLYPH: &str = "box-arrow-up-right";
 const FOLDER_GLYPH: &str = "folder2-open";
 const CLEAN_GLYPH: &str = "stars";
 const ASIDE_WIDTH: f32 = 300.;
+const ASIDE_PANE: &str = "storage";
 const TWO_COLUMNS_AT: f32 = 880.;
-/// Aligns the column titles with the rows, which sit inside the list's padding.
-const HEADER_PADDING: [f32; 4] = [20., 4., 20., 4.];
 const NO_TARGETS: &str = "No cleanup folders found.";
 const NO_INSIGHTS: &str = "No app or cache usage insights found for this volume.";
 
@@ -58,13 +60,11 @@ struct Volume {
 #[derive(Clone, PartialEq)]
 enum RowKind {
     TargetCard(Entry),
-    TargetLine(Entry),
     /// One line of insight cards in a grid of `columns`.
     InsightCards {
         entries: Vec<Entry>,
         columns: usize,
     },
-    InsightLine(Entry),
     Volume(Volume),
     Drive {
         index: usize,
@@ -211,6 +211,7 @@ fn target_bytes(vm: &StorageViewModel, selected_only: bool) -> u64 {
         .sum()
 }
 
+/// The cards of the shown list; the Table view draws its own rows.
 fn detail_rows(vm: &StorageViewModel, columns: usize) -> Vec<RowKind> {
     match (vm.insights_tab.get(), vm.table.get()) {
         (true, false) => insights(vm)
@@ -220,9 +221,8 @@ fn detail_rows(vm: &StorageViewModel, columns: usize) -> Vec<RowKind> {
                 columns: columns.max(1),
             })
             .collect(),
-        (true, true) => insights(vm).into_iter().map(RowKind::InsightLine).collect(),
         (false, false) => targets(vm).into_iter().map(RowKind::TargetCard).collect(),
-        (false, true) => targets(vm).into_iter().map(RowKind::TargetLine).collect(),
+        (_, true) => Vec::new(),
     }
 }
 
@@ -323,34 +323,30 @@ impl View<StorageViewModel> for StoragePage {
         commands(ui, &page, &theme, &vm)?;
 
         let message = vm.clone();
-        ui.add(
-            &page,
-            InfoBar::new(
-                "Storage",
-                "Storage failed",
-                Signal::new(InfoBarSeverity::Error).read_only(),
-                error_open,
-            )?
-            .with_message_binding(move || message.error.get())
-            .with_theme(theme.clone()),
-        )?;
+        let failure = InfoBar::new(
+            "Storage",
+            "Storage failed",
+            Signal::new(InfoBarSeverity::Error).read_only(),
+            error_open,
+        )?
+        .with_message_binding(move || message.error.get())
+        .with_theme(theme.clone());
+        ui.add(&page, hint_items(&theme, failure, info_bar_hint))?;
         let message = vm.clone();
-        ui.add(
-            &page,
-            InfoBar::new("Cleaned", "Done", result_severity.read_only(), result_open)?
-                .with_message_binding(move || {
-                    let mut parts = Vec::new();
-                    if let Some(bytes) = message.released.get() {
-                        parts.push(format!("{} released", fmt::bytes_compact(bytes)));
-                    }
-                    let skipped = message.skipped.get();
-                    if skipped > 0 {
-                        parts.push(format!("{} skipped", fmt::bytes_compact(skipped)));
-                    }
-                    parts.join(" \u{B7} ")
-                })
-                .with_theme(theme.clone()),
-        )?;
+        let cleaned = InfoBar::new("Cleaned", "Done", result_severity.read_only(), result_open)?
+            .with_message_binding(move || {
+                let mut parts = Vec::new();
+                if let Some(bytes) = message.released.get() {
+                    parts.push(format!("{} released", fmt::bytes_compact(bytes)));
+                }
+                let skipped = message.skipped.get();
+                if skipped > 0 {
+                    parts.push(format!("{} skipped", fmt::bytes_compact(skipped)));
+                }
+                parts.join(" \u{B7} ")
+            })
+            .with_theme(theme.clone());
+        ui.add(&page, hint_items(&theme, cleaned, info_bar_hint))?;
 
         stats(ui, &page, &theme, &vm)?;
 
@@ -376,12 +372,15 @@ impl View<StorageViewModel> for StoragePage {
         keep.push(Box::new(vm.scan.subscribe(move |_| changed())));
         keep.push(Box::new(vm.volume.subscribe(move |_| update())));
 
+        let pane = vm.app.clone();
         let body = ui.container(
             &page,
-            Panel::row(
-                "Storage content",
-                vec![Track::Fill(1.), Track::Px(ASIDE_WIDTH)],
-            )
+            Panel::adaptive_row("Storage content", move |_| {
+                vec![
+                    Track::Fill(1.),
+                    Track::Px(side_pane::width(&pane, ASIDE_PANE, ASIDE_WIDTH)),
+                ]
+            })
             .gap(12.),
         )?;
         details(ui, &body, &theme, &vm, &mut keep)?;
@@ -415,6 +414,14 @@ impl View<StorageViewModel> for StoragePage {
     }
 }
 
+/// The tooltips of an info bar's buttons.
+fn info_bar_hint(item: &SemanticItem) -> Option<String> {
+    Some(match item.name() {
+        "Close" => "Dismiss".into(),
+        _ => "Copy the message".into(),
+    })
+}
+
 fn commands(
     ui: &mut ControlTreeBuilder,
     parent: &ViewScope,
@@ -432,28 +439,30 @@ fn commands(
     ui.add(&bar, Panel::row("Spacer", vec![]))?;
     let refresh = vm.clone();
     let idle = vm.clone();
+    let rescan = Button::new(
+        "Refresh",
+        Action::new(move || refresh.rescan())
+            .enabled_when(move || !idle.loading.get() && !idle.cleaning.get()),
+    )?
+    .with_icon(bi("arrow-clockwise"))
+    .with_theme(theme.clone(), None);
     ui.add(
         &bar,
-        Button::new(
-            "Refresh",
-            Action::new(move || refresh.rescan())
-                .enabled_when(move || !idle.loading.get() && !idle.cleaning.get()),
-        )?
-        .with_icon(bi("arrow-clockwise"))
-        .with_theme(theme.clone(), None),
+        hint(theme, rescan, "Rescan drives and cleanup folders"),
     )?;
     let clean = vm.clone();
     let ready = vm.clone();
+    let clean_button = Button::new(
+        "Clean",
+        Action::new(move || clean.request_clean_targets())
+            .enabled_when(move || !ready.selected.get().is_empty() && !ready.cleaning.get()),
+    )?
+    .with_icon(bi(CLEAN_GLYPH))
+    .with_appearance(ButtonAppearance::Accent)
+    .with_theme(theme.clone(), None);
     ui.add(
         &bar,
-        Button::new(
-            "Clean",
-            Action::new(move || clean.request_clean_targets())
-                .enabled_when(move || !ready.selected.get().is_empty() && !ready.cleaning.get()),
-        )?
-        .with_icon(bi(CLEAN_GLYPH))
-        .with_appearance(ButtonAppearance::Accent)
-        .with_theme(theme.clone(), None),
+        hint(theme, clean_button, "Clean the selected folders"),
     )?;
     Ok(())
 }
@@ -578,17 +587,12 @@ fn details(
     vm: &Rc<StorageViewModel>,
     keep: &mut Vec<Box<dyn std::any::Any>>,
 ) -> Result<(), BindError> {
-    let shown = vm.clone();
     let card = ui.container(
         parent,
-        Panel::adaptive_column("Storage details", move |_| {
-            let mut tracks = vec![Track::Px(52.), Track::Px(48.)];
-            if shown.table.get() {
-                tracks.push(Track::Px(28.));
-            }
-            tracks.push(Track::Fill(1.));
-            tracks
-        })
+        Panel::column(
+            "Storage details",
+            vec![Track::Px(52.), Track::Px(48.), Track::Fill(1.)],
+        )
         .padding(1.)
         .card(theme),
     )?;
@@ -642,56 +646,27 @@ fn details(
         &card,
         Panel::row("Views", vec![Track::Fill(1.), Track::Px(144.)]).gap(8.),
     )?;
-    ui.add(
-        &tabs,
-        choice(
-            theme,
-            "Storage lists",
-            ["Candidates", "Insights"],
-            &vm.insights_tab,
-            keep,
-        )?,
+    let lists = choice(
+        theme,
+        "Storage lists",
+        ["Candidates", "Insights"],
+        &vm.insights_tab,
+        keep,
     )?;
     ui.add(
         &tabs,
-        choice(theme, "Storage layout", ["Cards", "Table"], &vm.table, keep)?,
+        hint_items(theme, lists, |item| {
+            Some(match item.name() {
+                "Candidates" => "Folders that can be cleaned".into(),
+                _ => "Largest apps, tools and caches".into(),
+            })
+        }),
     )?;
-
-    let shown = vm.clone();
-    let header = ui.container(
-        &card,
-        target_line("Candidate columns")
-            .padding_each(HEADER_PADDING)
-            .visible_when(move || shown.table.get() && !shown.insights_tab.get()),
+    let layout = choice(theme, "Storage layout", ["Cards", "Table"], &vm.table, keep)?;
+    ui.add(
+        &tabs,
+        hint_items(theme, layout, |item| Some(format!("{} view", item.name()))),
     )?;
-    for (title, right) in [
-        ("", false),
-        ("Candidate", false),
-        ("Size", true),
-        ("Path", false),
-        ("Detail", false),
-        ("", false),
-    ] {
-        column_title(ui, &header, theme, title, right)?;
-    }
-    let shown = vm.clone();
-    let header = ui.container(
-        &card,
-        insight_line("Insight columns")
-            .padding_each(HEADER_PADDING)
-            .visible_when(move || shown.table.get() && shown.insights_tab.get()),
-    )?;
-    for (title, right) in [
-        ("Name", false),
-        ("Category", false),
-        ("Safety", false),
-        ("Size", true),
-        ("Path", false),
-        ("Detail", false),
-        ("", false),
-    ] {
-        column_title(ui, &header, theme, title, right)?;
-    }
 
     let columns = Signal::new(1usize);
     let rows = Rc::new(Rows::default());
@@ -715,17 +690,37 @@ fn details(
         Panel::column("Storage list", vec![Track::Px(0.), Track::Fill(1.)]),
     )?;
     ui.add(&body, ColumnProbe::new(columns))?;
-    let scroll = ui.container(&body, scroll_view(theme, "Storage items"))?;
-    let spaced = vm.clone();
+    // One of the cards and the two tables is visible at a time.
+    let shown = vm.clone();
+    let cards = ui.container(
+        &body,
+        Panel::column("Storage cards", vec![Track::Fill(1.)])
+            .visible_when(move || !shown.table.get()),
+    )?;
+    let scroll = ui.container(&cards, scroll_view(theme, "Storage items"))?;
     ui.items(
         &scroll,
         Items(rows.signal.clone()),
         StackPanel::new()
             .with_padding(8., 8.)
-            .with_spacing_source(move || if spaced.table.get() { 0. } else { 8. })
+            .with_spacing(8.)
             .with_alignment(StackAlignment::Stretch),
         None,
     )?;
+    for (insights_tab, name) in [(false, "Candidate table"), (true, "Insight table")] {
+        let shown = vm.clone();
+        let holder = ui.container(
+            &body,
+            Panel::column(name, vec![Track::Fill(1.)]).visible_when(move || {
+                shown.table.get() && shown.insights_tab.get() == insights_tab
+            }),
+        )?;
+        if insights_tab {
+            ui.add(&holder, insight_table(theme, vm).hinted())?;
+        } else {
+            ui.add(&holder, candidate_table(theme, vm).hinted())?;
+        }
+    }
 
     let loading = vm.clone();
     let notice = ui.container(
@@ -768,19 +763,24 @@ fn aside(
     vm: &Rc<StorageViewModel>,
     keep: &mut Vec<Box<dyn std::any::Any>>,
 ) -> Result<(), BindError> {
-    let card = ui.container(
+    let card = side_pane(
+        ui,
         parent,
-        Panel::column("Volumes", vec![Track::Px(52.), Track::Fill(1.)])
-            .padding(1.)
-            .card(theme),
+        theme,
+        &vm.app,
+        ASIDE_PANE,
+        Side::Right,
+        || "Volumes".into(),
+        || true,
+    )?;
+    let card = ui.container(
+        &card,
+        Panel::column("Volume pane", vec![Track::Px(22.), Track::Fill(1.)]),
     )?;
     let title = ui.container(
         &card,
-        Panel::column("Volume count", vec![Track::Px(20.), Track::Px(18.)])
-            .gap(2.)
-            .padding_each([12., 12., 12., 0.]),
+        Panel::column("Volume count", vec![Track::Px(18.)]).padding_each([12., 0., 12., 0.]),
     )?;
-    ui.add(&title, Label::fixed(theme, "Volumes").strong())?;
     let shown = vm.clone();
     ui.add(
         &title,
@@ -824,52 +824,167 @@ fn scroll_view(theme: &ThemeService, name: &str) -> ScrollView {
     })
 }
 
-fn target_line(name: &'static str) -> Panel {
-    Panel::row(
-        name,
-        vec![
-            Track::Px(24.),
-            Track::Fill(2.),
-            Track::Px(72.),
-            Track::Fill(3.),
-            Track::Fill(2.),
-            Track::Px(40.),
-        ],
+/// The Table view's cleanup candidates.
+fn candidate_table(theme: &ThemeService, vm: &Rc<StorageViewModel>) -> OpsTable {
+    let rows = vm.clone();
+    OpsTable::new(
+        "Cleanup candidates",
+        theme.clone(),
+        || {
+            vec![
+                Column::fixed("", 34.),
+                Column::shared("Candidate", 200., 100.),
+                Column::fixed("Size", 80.).right(),
+                Column::shared("Path", 300., 120.),
+                Column::shared("Detail", 200., 100.),
+                Column::fixed("", 40.),
+            ]
+        },
+        move || {
+            let mut entries = targets(&rows);
+            rows.candidates_table
+                .sort_by(&mut entries, |entry, column| match column {
+                    1 => entry.name.clone(),
+                    2 => entry.bytes.to_string(),
+                    3 => entry.path.clone(),
+                    _ => entry.description.clone(),
+                });
+            let selected = rows.selected.get();
+            entries
+                .into_iter()
+                .map(|entry| {
+                    let checked = selected.contains(&entry.id);
+                    let mut name = Text::new(entry.name);
+                    name.strong = true;
+                    let model = rows.clone();
+                    let (id, path) = (entry.id.clone(), entry.path.clone());
+                    Row {
+                        key: id_of(&entry.id),
+                        selected: checked,
+                        selectable: true,
+                        hint: Some(if checked { "Deselect" } else { "Select" }),
+                        cells: vec![
+                            Cell::Check(checked),
+                            Cell::Text(name),
+                            Cell::Text(Text::new(fmt::bytes_compact(entry.bytes))),
+                            Cell::Text(Text::new(entry.path).secondary()),
+                            Cell::Text(Text::new(entry.description).secondary()),
+                            Cell::Actions(vec![ActionButton {
+                                glyph: FOLDER_GLYPH,
+                                label: "Open folder",
+                                enabled: true,
+                            }]),
+                        ],
+                        click: Box::new(move |hit| match hit {
+                            Hit::Part { column: 5, .. } => platform::reveal_path(Path::new(&path)),
+                            _ => model.toggle_target(&id),
+                        }),
+                    }
+                })
+                .collect()
+        },
+        || "",
     )
-    .gap(8.)
-    .padding_each([12., 4., 12., 4.])
+    .with_state(vm.candidates_table.clone())
+    .with_row_height(36.)
 }
 
-fn insight_line(name: &'static str) -> Panel {
-    Panel::row(
-        name,
-        vec![
-            Track::Fill(2.),
-            Track::Px(120.),
-            Track::Px(64.),
-            Track::Px(72.),
-            Track::Fill(3.),
-            Track::Fill(2.),
-            Track::Px(84.),
-        ],
+/// The Table view's app, tool and cache insights.
+fn insight_table(theme: &ThemeService, vm: &Rc<StorageViewModel>) -> OpsTable {
+    let rows = vm.clone();
+    OpsTable::new(
+        "Usage insights",
+        theme.clone(),
+        || {
+            vec![
+                Column::shared("Name", 180., 100.),
+                Column::fixed("Category", 128.),
+                Column::fixed("Safety", 80.),
+                Column::fixed("Size", 80.).right(),
+                Column::shared("Path", 300., 120.),
+                Column::shared("Detail", 200., 100.),
+                Column::fixed("", 72.),
+            ]
+        },
+        move || {
+            let safety = |safe| if safe { "Safe" } else { "Inspect" };
+            let mut entries = insights(&rows);
+            rows.insights_table
+                .sort_by(&mut entries, |entry, column| match column {
+                    0 => entry.name.clone(),
+                    1 => entry.category.clone(),
+                    2 => safety(entry.safe).into(),
+                    3 => entry.bytes.to_string(),
+                    4 => entry.path.clone(),
+                    _ => entry.description.clone(),
+                });
+            entries
+                .into_iter()
+                .map(|entry| {
+                    let category = if entry.category == "Apps over 1 GB" {
+                        ops_table::Tone::Warning
+                    } else {
+                        ops_table::Tone::Neutral
+                    };
+                    let tone = if entry.safe {
+                        ops_table::Tone::Success
+                    } else {
+                        ops_table::Tone::Warning
+                    };
+                    let model = rows.clone();
+                    let (id, path) = (entry.id.clone(), entry.path.clone());
+                    Row {
+                        key: id_of(&entry.id),
+                        selected: false,
+                        selectable: true,
+                        hint: None,
+                        cells: vec![
+                            Cell::Text(Text::new(entry.name)),
+                            Cell::Badge(entry.category, category),
+                            Cell::Badge(safety(entry.safe).into(), tone),
+                            Cell::Text(Text::new(fmt::bytes_compact(entry.bytes))),
+                            Cell::Text(Text::new(entry.path).secondary()),
+                            Cell::Text(Text::new(entry.description).secondary()),
+                            Cell::Actions(vec![
+                                ActionButton {
+                                    glyph: OPEN_GLYPH,
+                                    label: "Open folder",
+                                    enabled: true,
+                                },
+                                ActionButton {
+                                    glyph: CLEAN_GLYPH,
+                                    label: "Clean folder",
+                                    enabled: true,
+                                },
+                            ]),
+                        ],
+                        click: Box::new(move |hit| match hit {
+                            Hit::Part { column: 6, part: 0 } => {
+                                platform::reveal_path(Path::new(&path))
+                            }
+                            Hit::Part { column: 6, .. } => clean_insight(&model, &id),
+                            _ => {}
+                        }),
+                    }
+                })
+                .collect()
+        },
+        || "",
     )
-    .gap(8.)
-    .padding_each([12., 4., 12., 4.])
+    .with_state(vm.insights_table.clone())
+    .with_row_height(36.)
 }
 
-fn column_title(
-    ui: &mut ControlTreeBuilder,
-    parent: &ViewScope,
-    theme: &ThemeService,
-    title: &str,
-    right: bool,
-) -> Result<(), BindError> {
-    let mut label = Label::fixed(theme, title).size(12.).strong().secondary();
-    if right {
-        label = label.align_right();
+fn clean_insight(vm: &Rc<StorageViewModel>, id: &str) {
+    let insight: Option<DiskUsageInsight> = vm.scan.get().and_then(|scan| {
+        scan.usage_insights
+            .iter()
+            .find(|insight| insight.id == id)
+            .cloned()
+    });
+    if let Some(insight) = insight {
+        vm.request_clean_insight(&insight);
     }
-    ui.add(parent, label)?;
-    Ok(())
 }
 
 /// A horizontal run of controls at their natural size, centered vertically.
@@ -882,14 +997,19 @@ fn inline(ui: &mut ControlTreeBuilder, parent: &ViewScope) -> Result<ViewScope, 
     )
 }
 
-fn reveal_button(theme: &ThemeService, icon: &'static str, path: &str) -> Result<Button, GafError> {
+fn reveal_button(
+    theme: &ThemeService,
+    icon: &'static str,
+    path: &str,
+) -> Result<Hint<Button>, GafError> {
     let path = path.to_owned();
-    Ok(Button::icon_only(
+    let button = Button::icon_only(
         "Open folder",
         bi(icon),
         Action::new(move || platform::reveal_path(Path::new(&path))),
     )?
-    .with_theme(theme.clone(), None))
+    .with_theme(theme.clone(), None);
+    Ok(hint(theme, button, "Open folder"))
 }
 
 fn insight_actions(
@@ -903,25 +1023,23 @@ fn insight_actions(
     ui.add(&actions, reveal_button(theme, OPEN_GLYPH, &entry.path)?)?;
     let vm = storage.clone();
     let id = entry.id.clone();
-    ui.add(
-        &actions,
-        Button::icon_only(
-            "Clean folder",
-            bi(CLEAN_GLYPH),
-            Action::new(move || {
-                let insight: Option<DiskUsageInsight> = vm.scan.get().and_then(|scan| {
-                    scan.usage_insights
-                        .iter()
-                        .find(|insight| insight.id == id)
-                        .cloned()
-                });
-                if let Some(insight) = insight {
-                    vm.request_clean_insight(&insight);
-                }
-            }),
-        )?
-        .with_theme(theme.clone(), None),
-    )?;
+    let clean = Button::icon_only(
+        "Clean folder",
+        bi(CLEAN_GLYPH),
+        Action::new(move || {
+            let insight: Option<DiskUsageInsight> = vm.scan.get().and_then(|scan| {
+                scan.usage_insights
+                    .iter()
+                    .find(|insight| insight.id == id)
+                    .cloned()
+            });
+            if let Some(insight) = insight {
+                vm.request_clean_insight(&insight);
+            }
+        }),
+    )?
+    .with_theme(theme.clone(), None);
+    ui.add(&actions, hint(theme, clean, "Clean folder"))?;
     Ok(())
 }
 
@@ -983,7 +1101,6 @@ impl View<StorageRow> for StorageRowView {
         let ui = view.tree_builder();
         match &row.kind {
             RowKind::TargetCard(entry) => target_card(ui, &scope, &theme, &row.storage, entry),
-            RowKind::TargetLine(entry) => target_row(ui, &scope, &theme, &row.storage, entry),
             RowKind::InsightCards { entries, columns } => {
                 let frame = ui.container(&scope, Frame::new("Insights", &theme, 108.))?;
                 let line = ui.container(
@@ -998,7 +1115,6 @@ impl View<StorageRow> for StorageRowView {
                 }
                 Ok(())
             }
-            RowKind::InsightLine(entry) => insight_row(ui, &scope, &theme, &row.storage, entry),
             RowKind::Volume(volume) => volume_card(ui, &scope, &theme, &row.storage, volume),
             RowKind::Drive { index, name } => {
                 drive_card(ui, &scope, &theme, &row.storage, *index, name)
@@ -1030,9 +1146,18 @@ fn target_card(
     storage: &Rc<StorageViewModel>,
     entry: &Entry,
 ) -> Result<(), BindError> {
+    let frame = target_frame(theme, storage, entry, 88.).with_style(FrameStyle::Card);
+    let chosen = storage.clone();
+    let id = entry.id.clone();
     let frame = ui.container(
         parent,
-        target_frame(theme, storage, entry, 88.).with_style(FrameStyle::Card),
+        hint_live(theme, frame, move || {
+            if chosen.selected.get().contains(&id) {
+                "Deselect".into()
+            } else {
+                "Select".into()
+            }
+        }),
     )?;
     let card = ui.container(
         &frame,
@@ -1072,44 +1197,6 @@ fn target_card(
             .ink(Ink::Tertiary),
     )?;
     let actions = inline(ui, &card)?;
-    ui.add(&actions, reveal_button(theme, FOLDER_GLYPH, &entry.path)?)?;
-    Ok(())
-}
-
-fn target_row(
-    ui: &mut ControlTreeBuilder,
-    parent: &ViewScope,
-    theme: &ThemeService,
-    storage: &Rc<StorageViewModel>,
-    entry: &Entry,
-) -> Result<(), BindError> {
-    let frame = ui.container(
-        parent,
-        target_frame(theme, storage, entry, 40.).with_style(FrameStyle::Line),
-    )?;
-    let line = ui.container(&frame, target_line("Cleanup candidate"))?;
-    let check = inline(ui, &line)?;
-    ui.add(&check, check_box(theme, storage, entry)?)?;
-    ui.add(&line, Label::fixed(theme, entry.name.clone()).size(13.))?;
-    ui.add(
-        &line,
-        Label::fixed(theme, fmt::bytes_compact(entry.bytes))
-            .size(13.)
-            .align_right(),
-    )?;
-    ui.add(
-        &line,
-        Label::fixed(theme, entry.path.clone())
-            .size(13.)
-            .secondary(),
-    )?;
-    ui.add(
-        &line,
-        Label::fixed(theme, entry.description.clone())
-            .size(13.)
-            .ink(Ink::Tertiary),
-    )?;
-    let actions = inline(ui, &line)?;
     ui.add(&actions, reveal_button(theme, FOLDER_GLYPH, &entry.path)?)?;
     Ok(())
 }
@@ -1169,44 +1256,6 @@ fn insight_card(
     insight_actions(ui, &card, theme, storage, entry)
 }
 
-fn insight_row(
-    ui: &mut ControlTreeBuilder,
-    parent: &ViewScope,
-    theme: &ThemeService,
-    storage: &Rc<StorageViewModel>,
-    entry: &Entry,
-) -> Result<(), BindError> {
-    let frame = ui.container(
-        parent,
-        Frame::new(entry.name.clone(), theme, 40.).with_style(FrameStyle::Line),
-    )?;
-    let line = ui.container(&frame, insight_line("Usage insight"))?;
-    ui.add(&line, Label::fixed(theme, entry.name.clone()).size(13.))?;
-    let category = inline(ui, &line)?;
-    ui.add(&category, category_badge(theme, &entry.category))?;
-    let safety = inline(ui, &line)?;
-    ui.add(&safety, safety_badge(theme, entry.safe))?;
-    ui.add(
-        &line,
-        Label::fixed(theme, fmt::bytes_compact(entry.bytes))
-            .size(13.)
-            .align_right(),
-    )?;
-    ui.add(
-        &line,
-        Label::fixed(theme, entry.path.clone())
-            .size(13.)
-            .secondary(),
-    )?;
-    ui.add(
-        &line,
-        Label::fixed(theme, entry.description.clone())
-            .size(13.)
-            .ink(Ink::Tertiary),
-    )?;
-    insight_actions(ui, &line, theme, storage, entry)
-}
-
 /// A label and its right-aligned value.
 fn pair(
     ui: &mut ControlTreeBuilder,
@@ -1235,14 +1284,15 @@ fn volume_card(
     let label = item.label.clone();
     let shown = storage.clone();
     let current = item.label.clone();
+    let frame = Frame::new(item.label.clone(), theme, 122.)
+        .with_style(FrameStyle::Card)
+        .selected_when(move || volume(&shown).is_some_and(|v| v.label == current))
+        .on_press(0., move || {
+            vm.volume.set(label.clone());
+        });
     let frame = ui.container(
         parent,
-        Frame::new(item.label.clone(), theme, 122.)
-            .with_style(FrameStyle::Card)
-            .selected_when(move || volume(&shown).is_some_and(|v| v.label == current))
-            .on_press(0., move || {
-                vm.volume.set(label.clone());
-            }),
+        hint(theme, frame, format!("Show {} folders", item.label)),
     )?;
     let card = ui.container(
         &frame,
@@ -1377,8 +1427,6 @@ enum FrameStyle {
     Plain,
     /// A card with hover and selection.
     Card,
-    /// A table row with a divider, hover and selection.
-    Line,
 }
 
 #[derive(Clone, Copy)]
@@ -1496,19 +1544,6 @@ impl gaf::Control for Frame {
                         palette.subtle_hover,
                     );
                 }
-            }
-            FrameStyle::Line => {
-                if selected || hovered {
-                    context.fill_rect(self.bounds, palette.subtle_hover);
-                }
-                let origin = self.bounds.origin();
-                context.fill_rect(
-                    Rect::new(
-                        Point::new(origin.x(), origin.y() + self.bounds.size().height() - 1.)?,
-                        Size::new(self.bounds.size().width(), 1.)?,
-                    )?,
-                    palette.divider,
-                );
             }
         }
         if self.focused && context.focus_visible() {

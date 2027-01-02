@@ -2,6 +2,7 @@
 //! input and suggestions.
 
 use super::{
+    hint::{hint, hint_items},
     layout::{Panel, Track},
     widgets::{bi, draw, fit, glyph, Action, Ink, Keep, Label},
 };
@@ -197,24 +198,31 @@ fn session_bar(
     let add = vm.clone();
     let close = vm.clone();
     let reorder = vm.clone();
+    let sessions = TabView::with_items("Terminal sessions", tabs.read_only(), selected)?
+        .with_add_button(move || {
+            add.start_terminal();
+            Ok(())
+        })
+        .with_close_handler(move |key| {
+            if let Some(id) = session_id(&close, key) {
+                close.close_session(id);
+            }
+            Ok(())
+        })
+        .with_reorder_handler(move |from, to| {
+            reorder.move_tab(from, to);
+            Ok(())
+        })
+        .with_theme(theme.clone());
     ui.add(
         &bar,
-        TabView::with_items("Terminal sessions", tabs.read_only(), selected)?
-            .with_add_button(move || {
-                add.start_terminal();
-                Ok(())
+        hint_items(theme, sessions, |item| {
+            Some(match item.name() {
+                "Add new tab" => "New session".into(),
+                name if item.is_button() => name.to_owned(),
+                name => format!("Switch to {name}"),
             })
-            .with_close_handler(move |key| {
-                if let Some(id) = session_id(&close, key) {
-                    close.close_session(id);
-                }
-                Ok(())
-            })
-            .with_reorder_handler(move |from, to| {
-                reorder.move_tab(from, to);
-                Ok(())
-            })
-            .with_theme(theme.clone()),
+        }),
     )?;
     // The tabs sit at the bottom of their strip; the session controls line up.
     let controls = ui.container(
@@ -239,11 +247,12 @@ fn session_bar(
         .enumerate()
         .map(|(index, label)| (StableId::new(index as u64 + 1), (*label).to_owned()))
         .collect();
+    let shell_box = ComboBox::new("Shell", options, shell)?
+        .with_width(130.)
+        .with_theme(theme.clone());
     ui.add(
         &controls,
-        ComboBox::new("Shell", options, shell)?
-            .with_width(130.)
-            .with_theme(theme.clone()),
+        hint(theme, shell_box, "Choose the shell for new sessions"),
     )?;
 
     let action = ui.container(
@@ -256,12 +265,13 @@ fn session_bar(
         Panel::row("Start session", vec![Track::Fill(1.)]).visible_when(move || !stopped.running()),
     )?;
     let starter = vm.clone();
+    let start_button = Button::new("Start", Action::new(move || starter.start_terminal()))?
+        .with_icon(bi("play-fill"))
+        .with_appearance(ButtonAppearance::Accent)
+        .with_theme(theme.clone(), None);
     ui.add(
         &start,
-        Button::new("Start", Action::new(move || starter.start_terminal()))?
-            .with_icon(bi("play-fill"))
-            .with_appearance(ButtonAppearance::Accent)
-            .with_theme(theme.clone(), None),
+        hint(theme, start_button, "Start a terminal session"),
     )?;
     let running = vm.clone();
     let stop = ui.container(
@@ -269,18 +279,21 @@ fn session_bar(
         Panel::row("Stop session", vec![Track::Fill(1.)]).visible_when(move || running.running()),
     )?;
     let stopper = vm.clone();
-    ui.add(
-        &stop,
-        Button::new("Stop", Action::new(move || stopper.stop_active()))?
-            .with_icon(bi("stop-fill"))
-            .with_tone(Tone::Danger)
-            .with_theme(theme.clone(), None),
-    )?;
+    let stop_button = Button::new("Stop", Action::new(move || stopper.stop_active()))?
+        .with_icon(bi("stop-fill"))
+        .with_tone(Tone::Danger)
+        .with_theme(theme.clone(), None);
+    ui.add(&stop, hint(theme, stop_button, "Stop the active session"))?;
     Ok(())
 }
 
-/// A toolbar button's label, icon and action.
-type Command = (&'static str, &'static str, fn(&ConsoleViewModel));
+/// A toolbar button's label, icon, tooltip and action.
+type Command = (
+    &'static str,
+    &'static str,
+    &'static str,
+    fn(&ConsoleViewModel),
+);
 
 fn commands(
     ui: &mut ControlTreeBuilder,
@@ -289,35 +302,59 @@ fn commands(
     vm: &Rc<ConsoleViewModel>,
 ) -> Result<(), BindError> {
     let bar = ui.container(parent, StackPanel::horizontal().with_spacing(8.))?;
+    let split = Button::new("Split", Action::new(|| {}))?
+        .with_icon(bi("layout-split"))
+        .with_toggle(vm.split.clone())
+        .with_theme(theme.clone(), None);
     ui.add(
         &bar,
-        Button::new("Split", Action::new(|| {}))?
-            .with_icon(bi("layout-split"))
-            .with_toggle(vm.split.clone())
-            .with_theme(theme.clone(), None),
+        hint(theme, split, "Show two terminal panels side by side"),
     )?;
     let actions: [Command; 5] = [
-        ("Copy command", "clipboard", ConsoleViewModel::copy_command),
-        ("Copy output", "copy", ConsoleViewModel::copy_output),
-        ("Export", "download", ConsoleViewModel::export_session),
-        ("Import", "upload", ConsoleViewModel::import_session),
-        ("Clear", "eraser", ConsoleViewModel::clear_output),
+        (
+            "Copy command",
+            "clipboard",
+            "Copy the typed command",
+            ConsoleViewModel::copy_command,
+        ),
+        (
+            "Copy output",
+            "copy",
+            "Copy the terminal output",
+            ConsoleViewModel::copy_output,
+        ),
+        (
+            "Export",
+            "download",
+            "Save this session to a file",
+            ConsoleViewModel::export_session,
+        ),
+        (
+            "Import",
+            "upload",
+            "Load a saved session",
+            ConsoleViewModel::import_session,
+        ),
+        (
+            "Clear",
+            "eraser",
+            "Clear the terminal output",
+            ConsoleViewModel::clear_output,
+        ),
     ];
-    for (label, icon, run) in actions {
+    for (label, icon, tip, run) in actions {
         let vm = vm.clone();
-        ui.add(
-            &bar,
-            Button::new(
-                label,
-                Action::new(move || {
-                    // A repeated notice must change the signal to show again.
-                    vm.app.notice.set(None);
-                    run(&vm);
-                }),
-            )?
-            .with_icon(bi(icon))
-            .with_theme(theme.clone(), None),
-        )?;
+        let button = Button::new(
+            label,
+            Action::new(move || {
+                // A repeated notice must change the signal to show again.
+                vm.app.notice.set(None);
+                run(&vm);
+            }),
+        )?
+        .with_icon(bi(icon))
+        .with_theme(theme.clone(), None);
+        ui.add(&bar, hint(theme, button, tip))?;
     }
     Ok(())
 }

@@ -2,9 +2,10 @@
 //! search, a `NavigationView`, the page and a status bar.
 
 use super::{
+    hint::{hint, hint_items},
     layout::{Panel, Surface, Track},
     theme::ThemeSync,
-    widgets::{bi, draw, Action, Ink, Label},
+    widgets::{bi, draw, Action, Label},
 };
 use crate::ui::{
     fmt, kit, platform,
@@ -318,23 +319,32 @@ impl View<SystemLook> for SystemView {
         let selected = look.selected.clone();
         let invoked = open.clone();
         let split = ui.container(&window, PaneSplit { look: look.clone() })?;
+        let navigation = NavigationView::new("Navigation", items, look.selected.clone())?
+            .with_back_button(gaf::Signal::new(false), gaf::Signal::new(false))
+            .with_display_mode(|| PaneDisplayMode::Left)
+            .with_pane_open(look.pane_open.clone())
+            .without_surface()
+            .with_theme(theme.clone())
+            .on_selection_changed(move |key| {
+                invoked(key);
+                // Tools launch an app; the selection stays on the page.
+                if key.get() >= TOOL_KEYS && key != NavigationView::SETTINGS {
+                    let view = app.view.get();
+                    selected.set(Some(SystemLook::key(&view)));
+                }
+                Ok(())
+            });
+        let pane_open = look.pane_open.clone();
         ui.add(
             &split,
-            NavigationView::new("Navigation", items, look.selected.clone())?
-                .with_back_button(gaf::Signal::new(false), gaf::Signal::new(false))
-                .with_display_mode(|| PaneDisplayMode::Left)
-                .with_pane_open(look.pane_open.clone())
-                .without_surface()
-                .with_theme(theme.clone())
-                .on_selection_changed(move |key| {
-                    invoked(key);
-                    // Tools launch an app; the selection stays on the page.
-                    if key.get() >= TOOL_KEYS && key != NavigationView::SETTINGS {
-                        let view = app.view.get();
-                        selected.set(Some(SystemLook::key(&view)));
-                    }
-                    Ok(())
-                }),
+            hint_items(&theme, navigation, move |item| {
+                Some(match item.name() {
+                    "Toggle navigation pane" if pane_open.get() => "Collapse navigation".into(),
+                    "Toggle navigation pane" => "Expand navigation".into(),
+                    name if TOOLS.iter().any(|tool| tool.label == name) => format!("Open {name}"),
+                    name => name.to_owned(),
+                })
+            }),
         )?;
 
         // The page is drawn beside the pane rather than inside `NavigationView`,
@@ -368,16 +378,17 @@ impl View<SystemLook> for SystemView {
         )?;
         ui.content(&page, SystemLook::PAGE, None)?;
 
+        let splitter = Splitter::new(
+            &theme,
+            "Resize navigation pane",
+            look.pane_width.clone(),
+            SplitterOrientation::Vertical,
+        )
+        .with_range(SystemLook::PANE_MIN, SystemLook::PANE_MAX)?
+        .without_divider();
         ui.add(
             &split,
-            Splitter::new(
-                &theme,
-                "Resize navigation pane",
-                look.pane_width.clone(),
-                SplitterOrientation::Vertical,
-            )
-            .with_range(SystemLook::PANE_MIN, SystemLook::PANE_MAX)?
-            .without_divider(),
+            hint(&theme, splitter, "Drag to resize the navigation pane"),
         )?;
 
         let status = ui.container(
@@ -397,13 +408,20 @@ impl View<SystemLook> for SystemView {
             .gap(8.)
             .padding_each([16., 4., 16., 4.]),
         )?;
+        let monitor = shell.monitor.clone();
+        let drive = monitor.clone();
+        let low = monitor.clone();
         ui.add(
             &status,
-            Label::fixed(&theme, "All systems operational")
-                .size(12.)
-                .ink(Ink::Success),
+            Label::new(&theme, move || {
+                drive
+                    .system_drive()
+                    .map_or_else(String::new, |d| d.summary())
+            })
+            .size(12.)
+            .secondary()
+            .error_when(move || low.system_drive().is_some_and(|d| d.low())),
         )?;
-        let monitor = shell.monitor.clone();
         let readings: [fn(&MonitorViewModel) -> String; 6] = [
             |m| {
                 format!(

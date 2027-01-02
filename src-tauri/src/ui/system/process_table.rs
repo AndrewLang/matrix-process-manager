@@ -1,12 +1,15 @@
 //! The grouped process table, painted like GAF Gallery's Process Monitor: only
 //! rows in view are drawn, with usage shading and column totals.
 
-use super::widgets::{draw, fit, glyph, TABLE_TEXT};
+use super::{
+    hint::Hint,
+    widgets::{draw, fit, glyph, TABLE_TEXT},
+};
 use crate::{
     models::{ProcessInfo, ProcessRow},
     ui::{
         fmt,
-        view_models::{Groups, ProcessesViewModel},
+        view_models::{next_sort, Groups, ProcessesViewModel},
     },
 };
 use gaf::{
@@ -95,6 +98,55 @@ impl ProcessTable {
             grab: None,
             resize: None,
             focused: false,
+        }
+    }
+
+    /// Adds tooltips to the headers, groups and rows.
+    pub fn hinted(self) -> Hint<Self> {
+        let theme = self.theme.clone();
+        Hint::new(&theme, self, |table, point, _| table.hint_at(point))
+    }
+
+    fn hint_at(&self, point: Point) -> Option<(Rect, String)> {
+        if !self.bounds.contains(point) {
+            return None;
+        }
+        let top = self.bounds.origin().y();
+        if point.y() < top + HEADER {
+            if let Some(column) = self.resize_handle(point) {
+                let slot = self.columns()[column];
+                let edge = rect(slot.x + slot.width - 4., top, 8., HEADER).ok()?;
+                return Some((edge, "Drag to resize".into()));
+            }
+            let slot = self
+                .columns()
+                .into_iter()
+                .find(|slot| point.x() >= slot.x && point.x() < slot.x + slot.width)?;
+            let header = rect(slot.x, top, slot.width, HEADER).ok()?;
+            return Some((header, format!("Sort by {}", COLUMNS[slot.column].0)));
+        }
+        let (_, lines) = self.current();
+        if self
+            .scroll_bar(&lines)
+            .ok()?
+            .is_some_and(|bar| bar.track().contains(point))
+        {
+            return None;
+        }
+        let (line, y) = self
+            .visible(&lines)
+            .into_iter()
+            .find(|(line, y)| point.y() >= *y && point.y() < *y + line.height())?;
+        let left = self.bounds.origin().x();
+        let row = rect(left, y, self.bounds.size().width(), line.height()).ok()?;
+        match *line {
+            Line::Section { .. } => None,
+            Line::Group { expanded, .. } if point.x() < left + CHEVRON_X + 12. => {
+                let chevron = rect(left, y, CHEVRON_X + 12., ROW).ok()?;
+                let text = if expanded { "Collapse" } else { "Expand" };
+                Some((chevron, text.into()))
+            }
+            _ => Some((row, "Show details".into())),
         }
     }
 
@@ -317,7 +369,8 @@ impl ProcessTable {
         let top = self.bounds.origin().y();
         let percents = self.vm.monitor.metric_percents();
         for slot in columns {
-            let (title, _, right) = COLUMNS[slot.column];
+            let (title, index, right) = COLUMNS[slot.column];
+            let sorted = self.vm.sort.get().filter(|&(column, _)| column == index);
             context.fill_rect(
                 rect(slot.x + slot.width - 1., top, 1., HEADER)?,
                 palette.divider,
@@ -342,10 +395,12 @@ impl ProcessTable {
                 )?;
             }
             let label_y = top + 39.;
+            let mark = sorted.map_or(0., |_| 16.);
+            let end = slot.x + slot.width - 10.;
             if right {
                 text_right(
                     context,
-                    slot.x + slot.width - 10.,
+                    end - mark,
                     label_y,
                     title,
                     12.,
@@ -362,6 +417,19 @@ impl ProcessTable {
                     TextStyle::BODY,
                     palette.text_secondary,
                 )?;
+            }
+            if let Some((_, descending)) = sorted {
+                let x = if right {
+                    end - 5.
+                } else {
+                    slot.x + 22. + TextMeasure::width(title, 12., TextStyle::BODY)
+                };
+                let icon = if descending {
+                    "chevron-down"
+                } else {
+                    "chevron-up"
+                };
+                glyph(context, x, label_y, icon, 10., palette.text)?;
             }
         }
         context.fill_rect(
@@ -625,6 +693,21 @@ impl ProcessTable {
                 let index = COLUMNS[column].1;
                 self.vm.begin_resize(index);
                 self.resize = Some((index, point.x()));
+            }
+            return Ok(true);
+        }
+        if point.y() < self.bounds.origin().y() + HEADER {
+            // A press on a header passes, so that the click arrives to sort.
+            if dragging {
+                return Ok(false);
+            }
+            if let Some(slot) = self
+                .columns()
+                .into_iter()
+                .find(|slot| point.x() >= slot.x && point.x() < slot.x + slot.width)
+            {
+                let index = COLUMNS[slot.column].1;
+                self.vm.sort.set(next_sort(self.vm.sort.get(), index));
             }
             return Ok(true);
         }

@@ -2,10 +2,12 @@
 //! its toolbar and table, and the selection's details card.
 
 use super::{
+    hint::{hint, hint_items, table_hint},
     layout::{Panel, Track},
+    side_pane::{self, side_pane, Side},
     widgets::{bi, draw, fit, glyph, Action, Ink, Keep, Label},
 };
-use crate::ui::views::common::locale_time;
+use crate::ui::{view_models::AppViewModel, views::common::locale_time};
 use gaf::{
     BindError, Binding, Button, Color, ComboBox, Control, ControlTreeBuilder, CornerRadii,
     EmptyState, EventPhase, FluentPalette, GafError, InfoBar, InfoBarSeverity, InputEvent, Point,
@@ -439,6 +441,9 @@ pub struct ScanPage {
     pub filters: Vec<Filter>,
     pub refresh: Rc<dyn Fn()>,
     pub table: ScanTable,
+    pub app: Rc<AppViewModel>,
+    /// Names the details pane to remember whether it is collapsed.
+    pub pane: &'static str,
 }
 
 impl ScanPage {
@@ -492,9 +497,15 @@ impl ScanPage {
             .with_theme(theme.clone()),
         )?;
 
+        let app = self.app.clone();
+        let pane = self.pane;
         let body = ui.container(
             &page,
-            Panel::row("Results", vec![Track::Fill(1.), Track::Px(DETAILS_WIDTH)]).gap(12.),
+            Panel::adaptive_row("Results", move |_| {
+                let width = side_pane::width(&app, pane, DETAILS_WIDTH);
+                vec![Track::Fill(1.), Track::Px(width)]
+            })
+            .gap(12.),
         )?;
         let card = ui.container(
             &body,
@@ -541,10 +552,9 @@ impl ScanPage {
                 .enumerate()
                 .map(|(index, option)| (StableId::new(index as u64 + 1), option.to_string()))
                 .collect();
-            ui.add(
-                &toolbar,
-                ComboBox::new(filter.name, options, selected)?.with_theme(theme.clone()),
-            )?;
+            let combo = ComboBox::new(filter.name, options, selected)?.with_theme(theme.clone());
+            let tip = format!("Filter by {}", filter.name.to_lowercase());
+            ui.add(&toolbar, hint(theme, combo, tip))?;
         }
         for (label, busy) in [("Refresh", false), ("Scanning", true)] {
             let loading = self.loading.clone();
@@ -555,15 +565,13 @@ impl ScanPage {
             )?;
             let refresh = self.refresh.clone();
             let loading = self.loading.clone();
-            ui.add(
-                &holder,
-                Button::new(
-                    label,
-                    Action::new(move || refresh()).enabled_when(move || !loading.get()),
-                )?
-                .with_icon(bi("arrow-clockwise"))
-                .with_theme(theme.clone(), None),
-            )?;
+            let scan = Button::new(
+                label,
+                Action::new(move || refresh()).enabled_when(move || !loading.get()),
+            )?
+            .with_icon(bi("arrow-clockwise"))
+            .with_theme(theme.clone(), None);
+            ui.add(&holder, hint(theme, scan, "Scan again"))?;
         }
 
         let loading = self.loading.clone();
@@ -613,7 +621,7 @@ impl ScanPage {
                 .align_right(),
         )?;
 
-        ui.add(&card, self.table)?;
+        ui.add(&card, hint_items(theme, self.table, table_hint))?;
         ui.add(&card, Keep(subscriptions))?;
         Ok(body)
     }
@@ -626,6 +634,8 @@ pub fn details_card(
     ui: &mut ControlTreeBuilder,
     parent: &ViewScope,
     theme: &ThemeService,
+    app: &Rc<AppViewModel>,
+    pane: &'static str,
     icon: &'static str,
     hint: &'static str,
     selected: impl Fn() -> bool + 'static,
@@ -637,11 +647,19 @@ pub fn details_card(
     rows: usize,
     actions: usize,
 ) -> Result<ViewScope, BindError> {
-    let card = ui.container(
+    let pane = side_pane(
+        ui,
         parent,
-        Panel::column("Details", vec![Track::Fill(1.)])
-            .padding(DETAILS_PADDING)
-            .card(theme),
+        theme,
+        app,
+        pane,
+        Side::Right,
+        || "Details".into(),
+        || true,
+    )?;
+    let card = ui.container(
+        &pane,
+        Panel::column("Details", vec![Track::Fill(1.)]).padding(DETAILS_PADDING),
     )?;
     let selected = Rc::new(selected);
     let shown = selected.clone();

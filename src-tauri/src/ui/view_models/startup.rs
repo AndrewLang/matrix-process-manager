@@ -1,4 +1,4 @@
-use super::{AppViewModel, MonitorViewModel};
+use super::{AppViewModel, MonitorViewModel, TableState};
 use crate::{
     commands,
     models::{StartupApp, StartupCommandUpdateRequest},
@@ -65,6 +65,8 @@ pub struct StartupViewModel {
     pub widths: Signal<Vec<f32>>,
     /// The width of the column being resized when its drag started.
     drag_width: Cell<f32>,
+    /// Column widths and sort of the System theme's table.
+    pub table: Rc<TableState>,
 }
 
 impl StartupViewModel {

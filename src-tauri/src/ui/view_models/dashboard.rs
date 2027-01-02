@@ -1,4 +1,4 @@
-use super::{AppViewModel, MonitorViewModel, PerformanceViewModel};
+use super::{AppViewModel, MonitorViewModel, PerformanceViewModel, TableState};
 use crate::models::ProcessRow;
 use gaf::{view_model, Signal};
 use std::rc::Rc;
@@ -12,6 +12,8 @@ pub struct DashboardViewModel {
     #[inject]
     pub performance: Rc<PerformanceViewModel>,
     pub details_closed: Signal<bool>,
+    /// Column widths and sort of the System theme's top consumers.
+    pub consumers: Rc<TableState>,
 }
 
 impl DashboardViewModel {

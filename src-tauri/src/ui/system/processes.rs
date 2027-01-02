@@ -2,8 +2,10 @@
 //! grouped process table and the selected process's details.
 
 use super::{
+    hint::{hint, hint_items},
     layout::{Panel, Track},
     process_table::ProcessTable,
+    side_pane::{self, side_pane, Side},
     widgets::{bi, Action, Ink, Label},
 };
 use crate::ui::{
@@ -21,6 +23,7 @@ const TABS: [&str; 5] = ["All", "Apps", "Background", "Windows", "System"];
 const END: StableId = StableId::new(1);
 const LOCATION: StableId = StableId::new(2);
 const DETAILS_WIDTH: f32 = 300.;
+const DETAILS_PANE: &str = "processes";
 
 /// The chart color of CPU, GPU, memory, disk and network.
 pub fn metric_color(theme: &ThemeService, index: usize) -> Color {
@@ -109,7 +112,8 @@ impl View<ProcessesViewModel> for ProcessesPage {
             &page,
             Panel::adaptive_row("Process list", move |_| {
                 if details_shown(&shown) {
-                    vec![Track::Fill(1.), Track::Px(DETAILS_WIDTH)]
+                    let width = side_pane::width(&shown.app, DETAILS_PANE, DETAILS_WIDTH);
+                    vec![Track::Fill(1.), Track::Px(width)]
                 } else {
                     vec![Track::Fill(1.)]
                 }
@@ -123,7 +127,7 @@ impl View<ProcessesViewModel> for ProcessesPage {
 }
 
 fn details_shown(vm: &ProcessesViewModel) -> bool {
-    !vm.details_closed.get() && vm.selected_process().is_some()
+    vm.selected_process().is_some()
 }
 
 fn table_card(
@@ -184,25 +188,34 @@ fn table_card(
     let expand = vm.clone();
     ui.add(
         &toolbar,
-        button("Expand all", Box::new(move || expand.expand_all()))?,
+        hint(
+            theme,
+            button("Expand all", Box::new(move || expand.expand_all()))?,
+            "Expand all process groups",
+        ),
     )?;
     let collapse = vm.clone();
     ui.add(
         &toolbar,
-        button("Collapse all", Box::new(move || collapse.collapse_all()))?,
+        hint(
+            theme,
+            button("Collapse all", Box::new(move || collapse.collapse_all()))?,
+            "Collapse all process groups",
+        ),
     )?;
     let end = vm.clone();
     let can_end = vm.clone();
+    let end_task = Button::new(
+        "End task",
+        Action::new(move || end_selected(&end))
+            .enabled_when(move || can_end.selected_process().is_some()),
+    )?
+    .with_icon(bi("x-lg"))
+    .with_appearance(ButtonAppearance::Accent)
+    .with_theme(theme.clone(), None);
     ui.add(
         &toolbar,
-        Button::new(
-            "End task",
-            Action::new(move || end_selected(&end))
-                .enabled_when(move || can_end.selected_process().is_some()),
-        )?
-        .with_icon(bi("x-lg"))
-        .with_appearance(ButtonAppearance::Accent)
-        .with_theme(theme.clone(), None),
+        hint(theme, end_task, "End the selected process (Delete)"),
     )?;
 
     let selected = Signal::new(StableId::new(vm.tab.get() as u64 + 1));
@@ -218,9 +231,16 @@ fn table_card(
             SelectorBarItem::new(key, *title, key)
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let tabs = SelectorBar::new("Process kinds", items, selected)?.with_theme(theme.clone());
     ui.add(
         &card,
-        SelectorBar::new("Process kinds", items, selected)?.with_theme(theme.clone()),
+        hint_items(theme, tabs, |item| {
+            Some(match item.name() {
+                "All" => "Show all processes".into(),
+                "Apps" => "Show apps".into(),
+                name => format!("Show {} processes", name.to_lowercase()),
+            })
+        }),
     )?;
 
     let menu = vm.clone();
@@ -250,7 +270,10 @@ fn table_card(
     .with_theme(theme.clone())
     .with_min_width(200.);
     let area = ui.container(&card, area)?;
-    ui.add(&area, ProcessTable::new(theme.clone(), vm.clone(), follow))?;
+    ui.add(
+        &area,
+        ProcessTable::new(theme.clone(), vm.clone(), follow).hinted(),
+    )?;
     Ok(())
 }
 
@@ -276,8 +299,18 @@ fn details(
     vm: &Rc<ProcessesViewModel>,
 ) -> Result<(), BindError> {
     let shown = vm.clone();
-    let panel = ui.container(
+    let pane = side_pane(
+        ui,
         parent,
+        theme,
+        &vm.app,
+        DETAILS_PANE,
+        Side::Right,
+        || "Details".into(),
+        move || details_shown(&shown),
+    )?;
+    let panel = ui.container(
+        &pane,
         Panel::column(
             "Process details",
             vec![
@@ -295,17 +328,11 @@ fn details(
             ],
         )
         .gap(8.)
-        .padding(16.)
-        .card(theme)
-        .visible_when(move || details_shown(&shown)),
+        .padding_each([16., 8., 16., 16.]),
     )?;
     let title = ui.container(
         &panel,
-        Panel::row(
-            "Process",
-            vec![Track::Px(28.), Track::Fill(1.), Track::Px(32.)],
-        )
-        .gap(8.),
+        Panel::row("Process", vec![Track::Px(28.), Track::Fill(1.)]).gap(8.),
     )?;
     ui.add(&title, ProcessIcon::new(vm.clone()))?;
     let name = vm.clone();
@@ -318,37 +345,22 @@ fn details(
         })
         .strong(),
     )?;
-    let close = vm.clone();
-    ui.add(
-        &title,
-        Button::new(
-            "Close",
-            Action::new(move || {
-                close.details_closed.set(true);
-            }),
-        )?
-        .with_icon(bi("x-lg"))
-        .with_content("")
-        .with_appearance(ButtonAppearance::Subtle)
-        .with_theme(theme.clone(), None),
-    )?;
     let located = vm.clone();
+    let open = Button::new(
+        "Open file location",
+        Action::new(move || open_location(&located)),
+    )?
+    .with_icon(bi("folder2-open"))
+    .with_theme(theme.clone(), None);
     ui.add(
         &panel,
-        Button::new(
-            "Open file location",
-            Action::new(move || open_location(&located)),
-        )?
-        .with_icon(bi("folder2-open"))
-        .with_theme(theme.clone(), None),
+        hint(theme, open, "Show the program file in its folder"),
     )?;
     let end = vm.clone();
-    ui.add(
-        &panel,
-        Button::new("End task", Action::new(move || end_selected(&end)))?
-            .with_icon(bi("x-lg"))
-            .with_theme(theme.clone(), None),
-    )?;
+    let end_task = Button::new("End task", Action::new(move || end_selected(&end)))?
+        .with_icon(bi("x-lg"))
+        .with_theme(theme.clone(), None);
+    ui.add(&panel, hint(theme, end_task, "End this process"))?;
     ui.add(&panel, Panel::row("Spacer", vec![]))?;
     for label in [
         "PID",

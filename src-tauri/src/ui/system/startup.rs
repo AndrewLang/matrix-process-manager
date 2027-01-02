@@ -2,9 +2,11 @@
 //! selected app's details with its command editor.
 
 use super::{
+    hint::hint,
     layout::{Panel, Track},
     ops_common,
-    ops_table::{Cell, Column, Hit, OpsTable, Picture, Row, Text, Tone, Width},
+    ops_table::{Cell, Column, Hit, OpsTable, Picture, Row, Text, Tone},
+    side_pane::{self, side_pane, Side},
     widgets::{bi, fit, Action, Ink, Keep, Label},
 };
 use crate::{
@@ -20,6 +22,7 @@ use std::{path::Path, rc::Rc};
 const ASIDE_WIDTH: f32 = 300.;
 const ASIDE_HEIGHT: f32 = 510.;
 const EDITOR_HEIGHT: f32 = 120.;
+const ASIDE_PANE: &str = "startup";
 
 pub struct StartupPage;
 
@@ -47,12 +50,15 @@ impl View<StartupViewModel> for StartupPage {
         stats(ui, &page, &theme, &vm)?;
         ops_common::notices(ui, &page, &theme, &vm.error, None)?;
         filters(ui, &page, &theme, &vm)?;
+        let pane = vm.app.clone();
         let body = ui.container(
             &page,
-            Panel::row(
-                "Startup list",
-                vec![Track::Fill(1.), Track::Px(ASIDE_WIDTH)],
-            )
+            Panel::adaptive_row("Startup list", move |_| {
+                vec![
+                    Track::Fill(1.),
+                    Track::Px(side_pane::width(&pane, ASIDE_PANE, ASIDE_WIDTH)),
+                ]
+            })
             .gap(12.),
         )?;
         table_card(ui, &body, &theme, &vm)?;
@@ -164,22 +170,24 @@ fn filters(
     )?;
     let (source, mut keep) =
         ops_common::choice(theme, "Source", &StartupViewModel::SOURCES, &vm.source)?;
-    ui.add(&row, source.with_width(160.))?;
+    ui.add(
+        &row,
+        hint(theme, source.with_width(160.), "Filter by source"),
+    )?;
     let (impact, impact_keep) =
         ops_common::choice(theme, "Impact", &StartupViewModel::IMPACTS, &vm.impact)?;
-    ui.add(&row, impact.with_width(130.))?;
+    ui.add(
+        &row,
+        hint(theme, impact.with_width(130.), "Filter by impact"),
+    )?;
     keep.extend(impact_keep);
-    ui.add(
-        &row,
-        ToggleControl::toggle_switch("Show disabled", vm.show_disabled.clone())?
-            .with_theme(theme.clone()),
-    )?;
+    let disabled = ToggleControl::toggle_switch("Show disabled", vm.show_disabled.clone())?
+        .with_theme(theme.clone());
+    ui.add(&row, hint(theme, disabled, "Include disabled apps"))?;
     let load = vm.clone();
-    ui.add(
-        &row,
-        ops_common::button(theme, "Refresh", Action::new(move || load.load()))?
-            .with_icon(bi("arrow-clockwise")),
-    )?;
+    let reload = ops_common::button(theme, "Refresh", Action::new(move || load.load()))?
+        .with_icon(bi("arrow-clockwise"));
+    ui.add(&row, hint(theme, reload, "Reload startup apps"))?;
     ui.add(&row, Keep(keep))?;
     Ok(())
 }
@@ -196,35 +204,30 @@ fn table_card(
             .padding(1.)
             .card(theme),
     )?;
-    let widths = vm.clone();
     let rows = vm.clone();
-    let resize = vm.clone();
     ui.add(
         &card,
         OpsTable::new(
             "Startup apps",
             theme.clone(),
-            move || {
+            || {
                 StartupViewModel::COLUMNS
                     .iter()
-                    .zip(widths.widths.get())
-                    .map(|(column, weight)| Column {
-                        label: column.label,
-                        width: Width::Weight {
-                            weight,
-                            min: column.min,
-                        },
+                    .map(|column| {
+                        let shared = Column::shared(column.label, column.width, column.min);
+                        if column.label == "Actions" {
+                            shared.unsortable()
+                        } else {
+                            shared
+                        }
                     })
                     .collect()
             },
             move || table_rows(&rows),
             || "No startup apps found.",
         )
-        .with_resize(move |index, weight| {
-            let mut widths = resize.widths.get();
-            widths[index] = weight.max(StartupViewModel::COLUMNS[index].min);
-            resize.widths.set(widths);
-        }),
+        .with_state(vm.table.clone())
+        .hinted(),
     )?;
     Ok(())
 }
@@ -232,7 +235,21 @@ fn table_card(
 fn table_rows(vm: &Rc<StartupViewModel>) -> Vec<Row> {
     let apps = vm.apps.get();
     let selected = vm.selected_app().map(|app| app.name);
-    vm.visible()
+    let mut visible = vm.visible();
+    vm.table.sort_by(&mut visible, |&index, column| {
+        let app = &apps[index];
+        [
+            &app.name,
+            &app.publisher,
+            &app.status,
+            &app.impact,
+            &app.startup_type,
+            &app.source,
+        ]
+        .get(column)
+        .map_or_else(String::new, |value| (*value).clone())
+    });
+    visible
         .into_iter()
         .map(|index| {
             let app = &apps[index];
@@ -261,6 +278,7 @@ fn table_rows(vm: &Rc<StartupViewModel>) -> Vec<Row> {
                 key: ops_common::id_of(&format!("{}\n{}\n{}", app.name, app.source, app.command)),
                 selected: selected.as_ref() == Some(&app.name),
                 selectable: true,
+                hint: Some("Show details"),
                 cells: vec![
                     Cell::Text(name),
                     muted(&app.publisher),
@@ -268,7 +286,7 @@ fn table_rows(vm: &Rc<StartupViewModel>) -> Vec<Row> {
                     Cell::Badge(app.impact.clone(), impact),
                     muted(&app.startup_type),
                     muted(&app.source),
-                    Cell::Button("Open"),
+                    Cell::Button("Open", "Open file location"),
                 ],
                 click: Box::new(move |hit| {
                     if matches!(hit, Hit::Part { column: 6, .. }) {
@@ -298,11 +316,15 @@ fn aside(
     theme: &ThemeService,
     vm: &Rc<StartupViewModel>,
 ) -> Result<(), BindError> {
-    let card = ui.container(
+    let card = side_pane(
+        ui,
         parent,
-        Panel::column("Details", vec![Track::Fill(1.)])
-            .padding(1.)
-            .card(theme),
+        theme,
+        &vm.app,
+        ASIDE_PANE,
+        Side::Right,
+        || "Details".into(),
+        || true,
     )?;
     let width = ASIDE_WIDTH - 2.;
     let scroll = ops_common::scroll_area(ui, &card, theme, "Details", width, ASIDE_HEIGHT)?;
@@ -366,28 +388,34 @@ fn aside(
 
     let located = vm.clone();
     let has_location = vm.clone();
+    let open_location = ops_common::button(
+        theme,
+        "Open File Location",
+        Action::new(move || {
+            if let Some(app) = located.selected_app() {
+                platform::reveal_path(Path::new(&app.path));
+            }
+        })
+        .enabled_when(move || {
+            has_location
+                .selected_app()
+                .is_some_and(|app| !app.path.is_empty())
+        }),
+    )?
+    .with_icon(bi("folder2-open"));
     ui.add(
         &details,
-        ops_common::button(
-            theme,
-            "Open File Location",
-            Action::new(move || {
-                if let Some(app) = located.selected_app() {
-                    platform::reveal_path(Path::new(&app.path));
-                }
-            })
-            .enabled_when(move || {
-                has_location
-                    .selected_app()
-                    .is_some_and(|app| !app.path.is_empty())
-            }),
-        )?
-        .with_icon(bi("folder2-open")),
+        hint(theme, open_location, "Show the program file in its folder"),
     )?;
     // Prism shows Disable, which it cannot do yet.
+    let disable = ops_common::button(theme, "Disable", Action::new(|| {}).enabled_when(|| false))?;
     ui.add(
         &details,
-        ops_common::button(theme, "Disable", Action::new(|| {}).enabled_when(|| false))?,
+        hint(
+            theme,
+            disable,
+            "Disabling startup apps is not supported yet",
+        ),
     )?;
     Ok(())
 }
@@ -448,29 +476,28 @@ fn command_buttons(
     )?;
     let revert = vm.clone();
     let can_revert = vm.clone();
-    ui.add(
-        &row,
-        ops_common::button(
-            theme,
-            "Revert",
-            Action::new(move || revert.revert())
-                .enabled_when(move || dirty(&can_revert) && !can_revert.saving.get()),
-        )?,
+    let revert_button = ops_common::button(
+        theme,
+        "Revert",
+        Action::new(move || revert.revert())
+            .enabled_when(move || dirty(&can_revert) && !can_revert.saving.get()),
     )?;
+    ui.add(&row, hint(theme, revert_button, "Undo the command changes"))?;
     ui.add(&row, Panel::row("Spacer", Vec::new()))?;
     ui.add(&row, ops_common::spinner(theme, "Saving", &vm.saving)?)?;
     let save = vm.clone();
     let can_save = vm.clone();
+    let save_button = ops_common::button(
+        theme,
+        "Save",
+        Action::new(move || save.save()).enabled_when(move || {
+            editable(&can_save) && dirty(&can_save) && !can_save.saving.get()
+        }),
+    )?
+    .with_appearance(ButtonAppearance::Accent);
     ui.add(
         &row,
-        ops_common::button(
-            theme,
-            "Save",
-            Action::new(move || save.save()).enabled_when(move || {
-                editable(&can_save) && dirty(&can_save) && !can_save.saving.get()
-            }),
-        )?
-        .with_appearance(ButtonAppearance::Accent),
+        hint(theme, save_button, "Save the new startup command"),
     )?;
     Ok(())
 }

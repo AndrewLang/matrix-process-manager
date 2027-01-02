@@ -1,7 +1,10 @@
 //! A table whose cells hold what `TableView` cannot: check boxes, group
 //! chevrons, application icons, links, tinted badges and buttons.
 
-use super::widgets::{draw, fit, glyph, TABLE_TEXT};
+use super::{
+    hint::Hint,
+    widgets::{draw, fit, glyph, TABLE_TEXT},
+};
 use crate::ui::view_models::TableState;
 use gaf::{
     Color, Control, CornerRadii, EventPhase, FluentPalette, GafError, InputEvent, Point,
@@ -92,8 +95,9 @@ pub struct Text {
     pub strong: bool,
     pub mono: bool,
     pub indent: f32,
-    /// Makes the text itself clickable, as part 0 of its cell.
-    pub link: bool,
+    /// Makes the text itself clickable, as part 0 of its cell, with this
+    /// tooltip.
+    pub link: Option<&'static str>,
     /// A small chip after the text.
     pub tag: Option<String>,
     pub picture: Option<Picture>,
@@ -107,7 +111,7 @@ impl Text {
             strong: false,
             mono: false,
             indent: 0.,
-            link: false,
+            link: None,
             tag: None,
             picture: None,
         }
@@ -141,6 +145,8 @@ impl Text {
 
 pub struct ActionButton {
     pub glyph: &'static str,
+    /// The tooltip, which disabled buttons show too.
+    pub label: &'static str,
     pub enabled: bool,
 }
 
@@ -157,8 +163,8 @@ pub enum Cell {
     Badge(String, Tone),
     /// Icon buttons, parts by their index.
     Actions(Vec<ActionButton>),
-    /// A text button, part 0.
-    Button(&'static str),
+    /// A text button, part 0, and its tooltip.
+    Button(&'static str, &'static str),
 }
 
 /// A click on a row, or on a part of one of its cells.
@@ -174,6 +180,9 @@ pub struct Row {
     pub selected: bool,
     /// Whether the arrow keys can move to the row.
     pub selectable: bool,
+    /// The tooltip of a click on the row outside its parts, if that does
+    /// anything.
+    pub hint: Option<&'static str>,
     pub click: Box<dyn Fn(Hit)>,
 }
 
@@ -246,6 +255,99 @@ impl OpsTable {
     pub fn with_row_height(mut self, height: f32) -> Self {
         self.row_height = height;
         self
+    }
+
+    /// Adds tooltips to the headers, rows, links and buttons.
+    pub fn hinted(self) -> Hint<Self> {
+        let theme = self.theme.clone();
+        Hint::new(&theme, self, |table, point, _| table.hint_at(point))
+    }
+
+    fn hint_at(&self, point: Point) -> Option<(Rect, String)> {
+        if !self.bounds.contains(point) {
+            return None;
+        }
+        let columns = (self.columns)();
+        let placed = self.place(&columns);
+        let column_at = || {
+            placed
+                .iter()
+                .position(|&(x, width)| point.x() >= x && point.x() < x + width)
+        };
+        if self.in_header(point) {
+            let top = self.bounds.origin().y();
+            if let Some(index) = self.resize_handle(point) {
+                let (x, width) = placed[index];
+                let edge = rect(x + width - 4., top, 8., HEADER).ok()?;
+                return Some((edge, "Drag to resize".into()));
+            }
+            self.state.as_ref()?;
+            let index = column_at()?;
+            let column = &columns[index];
+            let (x, width) = placed[index];
+            if !column.sortable {
+                return None;
+            }
+            let header = rect(x, top, width, HEADER).ok()?;
+            return Some((header, format!("Sort by {}", column.label)));
+        }
+        let rows = (self.rows)();
+        if self
+            .scroll_bar(&rows)
+            .ok()?
+            .is_some_and(|bar| bar.track().contains(point))
+        {
+            return None;
+        }
+        let (index, top) = self.row_at(&rows, point)?;
+        let row = &rows[index];
+        let height = row.height(self.row_height);
+        if let Some(column) = column_at() {
+            let (x, width) = placed[column];
+            let area = rect(x, top, width, height).ok()?;
+            if let Some(found) = row
+                .cells
+                .get(column)
+                .and_then(|cell| Self::cell_hint(cell, area, point))
+            {
+                return Some(found);
+            }
+        }
+        let width = self.bounds.size().width() - ScrollBar::SIZE;
+        let area = rect(self.bounds.origin().x(), top, width, height).ok()?;
+        Some((area, row.hint?.into()))
+    }
+
+    fn cell_hint(cell: &Cell, area: Rect, point: Point) -> Option<(Rect, String)> {
+        let middle = area.origin().y() + area.size().height() / 2.;
+        match cell {
+            // Disabled buttons are not parts, but still explain themselves.
+            Cell::Actions(actions) => actions.iter().enumerate().find_map(|(index, action)| {
+                let bounds = Self::action_rect(area.origin().x(), middle, index).ok()?;
+                bounds
+                    .contains(point)
+                    .then(|| (bounds, action.label.into()))
+            }),
+            Cell::Chevron(expanded) => {
+                let text = if *expanded { "Collapse" } else { "Expand" };
+                Some((area, text.into()))
+            }
+            _ => {
+                let (_, bounds) = Self::parts(cell, area)
+                    .ok()?
+                    .into_iter()
+                    .find(|(_, bounds)| bounds.contains(point))?;
+                let text = match cell {
+                    Cell::Check(true) => "Deselect",
+                    Cell::Check(false) => "Select",
+                    Cell::Text(text) => text.link?,
+                    Cell::Lines(_) => "Open in browser",
+                    Cell::Button(_, hint) => hint,
+                    _ => return None,
+                };
+                Some((bounds, text.into()))
+            }
+        }
     }
 
     /// Each column's left edge and width.
@@ -370,7 +472,7 @@ impl OpsTable {
         let middle = y + height / 2.;
         Ok(match cell {
             Cell::Check(_) => vec![(0, area)],
-            Cell::Text(text) if text.link => {
+            Cell::Text(text) if text.link.is_some() => {
                 let left = x + PAD + text.indent;
                 let shown = TextMeasure::width(&text.text, TABLE_TEXT, text.style())
                     .min((width - 2. * PAD - text.indent).max(0.));
@@ -395,7 +497,7 @@ impl OpsTable {
                 .filter(|(_, action)| action.enabled)
                 .map(|(index, _)| Ok((index, Self::action_rect(x, middle, index)?)))
                 .collect::<Result<_, GafError>>()?,
-            Cell::Button(label) => {
+            Cell::Button(label, _) => {
                 let size = TextMeasure::width(label, 13., TextStyle::BODY).ceil() + 20.;
                 vec![(0, rect(x + width - size - PAD, middle - 13., size, 26.)?)]
             }
@@ -722,7 +824,7 @@ impl OpsTable {
                     )?;
                 }
             }
-            Cell::Button(label) => {
+            Cell::Button(label, _) => {
                 for (_, area) in &parts {
                     context.draw_surface(
                         *area,
@@ -1040,5 +1142,54 @@ impl Control for OpsTable {
             }
             None => Err(GafError::invalid_argument("table target does not exist")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gaf::{StyleSheet, Theme, ThemeRegistry};
+
+    #[test]
+    fn tooltips_cover_headers_rows_and_disabled_buttons() {
+        let theme = ThemeService::new(
+            ThemeRegistry::default(),
+            Theme::Dark,
+            StyleSheet::parse("").unwrap(),
+        );
+        let mut table = OpsTable::new(
+            "Test",
+            theme,
+            || vec![Column::fixed("Name", 100.), Column::fixed("Actions", 76.)],
+            || {
+                vec![Row {
+                    key: StableId::new(1),
+                    cells: vec![
+                        Cell::Text(Text::new("web")),
+                        Cell::Actions(vec![ActionButton {
+                            glyph: "play-fill",
+                            label: "Start",
+                            enabled: false,
+                        }]),
+                    ],
+                    selected: false,
+                    selectable: true,
+                    hint: Some("Show details"),
+                    click: Box::new(|_| {}),
+                }]
+            },
+            || "",
+        )
+        .with_state(Rc::default());
+        table.arrange(rect(0., 0., 400., 200.).unwrap());
+        let tip = |x, y| {
+            let point = Point::new(x, y).unwrap();
+            table.hint_at(point).map(|(_, text)| text)
+        };
+
+        assert_eq!(tip(50., 18.).as_deref(), Some("Sort by Name"));
+        assert_eq!(tip(100., 18.).as_deref(), Some("Drag to resize"));
+        assert_eq!(tip(50., 57.).as_deref(), Some("Show details"));
+        assert_eq!(tip(122., 57.).as_deref(), Some("Start"));
     }
 }

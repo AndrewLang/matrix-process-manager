@@ -474,8 +474,11 @@ fn footer(vm: &Rc<ShellViewModel>) -> El {
                 .items_center()
                 .gap(px(7.))
                 .mr_auto()
-                .child(icon_view("check-circle-fill", 12., rgb(GREEN)))
-                .child("All systems operational"),
+                .when_some(monitor.system_drive(), |row, drive| {
+                    let color = if drive.low() { RED } else { 0xa8b5c2 };
+                    row.child(icon_view("device-hdd", 12., rgb(color)))
+                        .child(div().text_color(rgb(color)).child(drive.summary()))
+                }),
         )
         .child(item(format!("Processes: {total}")))
         .child(item(format!("CPU: {:.0}%", percents[0])))

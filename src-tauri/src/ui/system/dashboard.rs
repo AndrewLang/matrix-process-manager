@@ -2,29 +2,32 @@
 //! and a details pane. Also holds the layout pieces the Performance page shares.
 
 use super::{
+    consumers::consumer_table,
+    hint::hint,
     layout::{Panel, Track},
     processes::metric_color,
-    widgets::{bi, draw, fit, Action, Keep, Label},
+    side_pane::{self, side_pane, Side},
+    widgets::{Keep, Label},
 };
 use crate::{
-    models::{ProcessRow, ProcessSnapshot},
+    models::ProcessSnapshot,
     ui::{
         fmt,
         view_models::{DashboardViewModel, MonitorViewModel},
     },
 };
 use gaf::{
-    BindError, Button, ButtonAppearance, CartesianChart, ChartSeries, Color, Control,
-    ControlTreeBuilder, CornerRadii, DescriptionList, EventPhase, FluentPalette, GafError,
-    InputEvent, ItemContent, ItemVisualState, ListViewBase, ListViewEntry, ListViewSelectionMode,
-    PanelChild, PanelLayout, Point, ProgressBar, RangeValue, Rect, RenderContext, ScrollView,
-    SemanticAction, SemanticRole, SeriesKind, SeriesStyle, Signal, Size, StableId, StackAlignment,
-    StackPanel, TextMeasure, TextStyle, ThemeService, View, ViewBuilder, ViewScope,
+    BindError, CartesianChart, ChartSeries, Color, Control, ControlTreeBuilder, CornerRadii,
+    DescriptionList, EventPhase, FluentPalette, GafError, InputEvent, PanelChild, PanelLayout,
+    Point, ProgressBar, RangeValue, Rect, RenderContext, ScrollView, SemanticAction, SemanticRole,
+    SeriesKind, SeriesStyle, Signal, Size, StableId, StackAlignment, StackPanel, ThemeService,
+    View, ViewBuilder, ViewScope,
 };
-use std::{cell::RefCell, collections::BTreeMap, num::NonZeroU32, rc::Rc};
+use std::{collections::BTreeMap, num::NonZeroU32, rc::Rc};
 
 const SAMPLES: usize = 60;
 const DETAILS_WIDTH: f32 = 272.;
+const DETAILS_PANE: &str = "dashboard";
 
 pub struct DashboardPage;
 
@@ -35,25 +38,18 @@ impl View<DashboardViewModel> for DashboardPage {
         let scope = view.scope().clone();
         let ui = view.tree_builder();
 
-        let shown = vm.clone();
+        let pane = vm.app.clone();
         let page = ui.container(
             &scope,
             Panel::adaptive_row("Dashboard", move |_| {
-                if shown.details_closed.get() {
-                    vec![Track::Px(0.), Track::Fill(1.)]
-                } else {
-                    vec![Track::Px(0.), Track::Fill(1.), Track::Px(DETAILS_WIDTH)]
-                }
+                let details = side_pane::width(&pane, DETAILS_PANE, DETAILS_WIDTH);
+                vec![Track::Px(0.), Track::Fill(1.), Track::Px(details)]
             })
             .gap(12.)
             .padding_each([24., 0., 24., 16.]),
         )?;
 
         let mut keep: Vec<Box<dyn std::any::Any>> = Vec::new();
-        let source = vm.clone();
-        let (consumers, subscription) =
-            consumer_list(&theme, &vm.monitor, move || source.top_consumers(), true)?;
-        keep.push(subscription);
 
         let percents = Signal::new(ranges(&vm.monitor)?);
         let updated = percents.clone();
@@ -95,7 +91,16 @@ impl View<DashboardViewModel> for DashboardPage {
             &top,
             Label::fixed(&theme, "Top Resource Consumers").strong(),
         )?;
-        ui.add(&top, consumers)?;
+        let source = vm.clone();
+        consumer_table(
+            ui,
+            &top,
+            &theme,
+            &vm.monitor,
+            vm.consumers.clone(),
+            move || source.top_consumers(),
+            true,
+        )?;
 
         let summary = ui.container(&lower, card(&theme))?;
         ui.add(&summary, Label::fixed(&theme, "System Summary").strong())?;
@@ -172,7 +177,12 @@ fn chart_card(
         history_chart(theme, &vm.monitor, index, title, "5m")?.with_height(chart_height),
     )?;
     // Beyond the last track, so it covers the whole card.
-    ui.add(&panel, OpenMetric::new(theme.clone(), vm.clone(), index))?;
+    let open = OpenMetric::new(theme.clone(), vm.clone(), index);
+    let name = OpenMetric::NAMES[index].trim_start_matches("Open ");
+    ui.add(
+        &panel,
+        hint(theme, open, format!("Double-click to open {name}")),
+    )?;
     Ok(())
 }
 
@@ -317,33 +327,15 @@ fn details(
     vm: &Rc<DashboardViewModel>,
     bars: Vec<Signal<RangeValue>>,
 ) -> Result<(), BindError> {
-    let shown = vm.clone();
-    let panel = ui.container(
+    let panel = side_pane(
+        ui,
         parent,
-        Panel::column("Details", vec![Track::Px(48.), Track::Fill(1.)])
-            .padding(1.)
-            .card(theme)
-            .visible_when(move || !shown.details_closed.get()),
-    )?;
-    let header = ui.container(
-        &panel,
-        Panel::row("Details header", vec![Track::Fill(1.), Track::Px(32.)])
-            .padding_each([16., 8., 8., 8.]),
-    )?;
-    ui.add(&header, Label::fixed(theme, "Details").strong())?;
-    let close = vm.clone();
-    ui.add(
-        &header,
-        Button::new(
-            "Close",
-            Action::new(move || {
-                close.details_closed.set(true);
-            }),
-        )?
-        .with_icon(bi("x-lg"))
-        .with_content("")
-        .with_appearance(ButtonAppearance::Subtle)
-        .with_theme(theme.clone(), None),
+        theme,
+        &vm.app,
+        DETAILS_PANE,
+        Side::Right,
+        || "Details".into(),
+        || true,
     )?;
     let content = scroller(ui, &panel, theme, "Resource details")?;
 
@@ -671,161 +663,4 @@ impl Control for Tiles {
     fn paint(&self, _: &mut RenderContext) -> Result<(), GafError> {
         Ok(())
     }
-}
-
-/// Column widths right of the process name, then their headers.
-const CONSUMER_COLUMNS: [(&str, f32); 4] = [
-    ("CPU", 56.),
-    ("Memory", 80.),
-    ("Disk", 84.),
-    ("Network", 64.),
-];
-
-/// The header or one process of the top consumers list.
-struct ConsumerRow {
-    monitor: Rc<MonitorViewModel>,
-    /// `None` draws the header.
-    process: Option<ProcessRow>,
-    network: bool,
-}
-
-impl ConsumerRow {
-    fn cells(&self) -> Vec<String> {
-        let columns = if self.network { 4 } else { 3 };
-        match &self.process {
-            None => CONSUMER_COLUMNS[..columns]
-                .iter()
-                .map(|(name, _)| (*name).to_owned())
-                .collect(),
-            Some(row) => {
-                let mut cells = vec![
-                    format!("{:.1}%", row.metrics.cpu_percent),
-                    fmt::bytes_precise(row.metrics.memory_bytes),
-                    fmt::bytes_rate(row.metrics.disk_read_bytes + row.metrics.disk_written_bytes),
-                    "0 Mbps".into(),
-                ];
-                cells.truncate(columns);
-                cells
-            }
-        }
-    }
-}
-
-impl ItemContent for ConsumerRow {
-    fn measure(&self, available_width: f32) -> Size {
-        let height = if self.process.is_some() { 32. } else { 28. };
-        Size::new(available_width, height).unwrap_or_default()
-    }
-
-    fn paint(
-        &self,
-        context: &mut RenderContext,
-        bounds: Rect,
-        palette: &FluentPalette,
-        _: ItemVisualState,
-    ) -> Result<(), GafError> {
-        let header = self.process.is_none();
-        // Header entries have no item chrome; line them up with the rows.
-        let (mut left, mut right) = (
-            bounds.origin().x(),
-            bounds.origin().x() + bounds.size().width(),
-        );
-        if header {
-            left += 16.;
-            right -= 12.;
-        }
-        let middle = bounds.origin().y() + bounds.size().height() / 2.;
-        let (size, color) = if header {
-            (12., palette.text_secondary)
-        } else {
-            (13., palette.text)
-        };
-        let cells = self.cells();
-        for (text, (_, width)) in cells.iter().zip(CONSUMER_COLUMNS).rev() {
-            let shown = fit(text, size, TextStyle::BODY, width - 8.);
-            let x = right - TextMeasure::width(&shown, size, TextStyle::BODY);
-            draw(context, x, middle, &shown, size, TextStyle::BODY, color)?;
-            right -= width;
-        }
-        let Some(row) = &self.process else {
-            return draw(
-                context,
-                left,
-                middle,
-                "Process",
-                size,
-                TextStyle::BODY,
-                color,
-            );
-        };
-        let icon = row
-            .info
-            .icon_data_url
-            .as_ref()
-            .and_then(|url| self.monitor.icon(url));
-        match icon {
-            Some(icon) => context.draw_image(
-                Rect::new(Point::new(left, middle - 8.)?, Size::new(16., 16.)?)?,
-                icon,
-            ),
-            None => super::widgets::glyph(
-                context,
-                left + 8.,
-                middle,
-                "window",
-                14.,
-                palette.text_tertiary,
-            )?,
-        }
-        let width = right - left - 24.;
-        if width > 0. {
-            let name = fit(&row.info.name, size, TextStyle::BODY, width);
-            draw(
-                context,
-                left + 24.,
-                middle,
-                &name,
-                size,
-                TextStyle::BODY,
-                color,
-            )?;
-        }
-        Ok(())
-    }
-}
-
-/// The five busiest processes, rebuilt when a new snapshot arrives. Keep the
-/// returned subscription alive with the list.
-pub(super) fn consumer_list(
-    theme: &ThemeService,
-    monitor: &Rc<MonitorViewModel>,
-    top: impl Fn() -> Vec<ProcessRow> + 'static,
-    network: bool,
-) -> Result<(ListViewBase, Box<dyn std::any::Any>), GafError> {
-    let source = monitor.clone();
-    let build = move || -> Rc<[ListViewEntry]> {
-        let content = |process: Option<ProcessRow>| ConsumerRow {
-            monitor: source.clone(),
-            process,
-            network,
-        };
-        let header = ListViewEntry::header(StableId::new(1), "Columns", content(None));
-        std::iter::once(header)
-            .chain(top().into_iter().enumerate().map(|(index, row)| {
-                let name = format!("{} {:.1}%", row.info.name, row.metrics.cpu_percent);
-                ListViewEntry::new(StableId::new(index as u64 + 2), name, content(Some(row)))
-            }))
-            .collect()
-    };
-    let entries = Rc::new(RefCell::new(build()));
-    let updated = entries.clone();
-    let subscription = monitor.snapshot.subscribe(move |_| {
-        let next = build();
-        updated.replace(next);
-    });
-    let list =
-        ListViewBase::from_source("Top resource consumers", move || entries.borrow().clone())?
-            .with_selection_mode(|| ListViewSelectionMode::None)
-            .with_theme(theme.clone());
-    Ok((list, Box::new(subscription)))
 }
